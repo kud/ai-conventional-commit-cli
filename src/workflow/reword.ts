@@ -14,7 +14,7 @@ import {
   createPhasedSpinner,
   commitFailed,
 } from './ui.js';
-import inquirer from 'inquirer';
+import { confirmYes } from './confirm.js';
 import { amendCommit } from '../git.js';
 import { simpleGit } from 'simple-git';
 import type { CommitPlan } from '../types.js';
@@ -135,22 +135,9 @@ export async function runReword(config: AppConfig, hash: string): Promise<number
 
   const ok =
     config.yes ||
-    (
-      await inquirer.prompt([
-        {
-          type: 'list',
-          name: 'ok',
-          message: isHead
-            ? 'Amend HEAD with this message?'
-            : 'Apply rewrite (history will change)?',
-          choices: [
-            { name: 'Yes', value: true },
-            { name: 'No', value: false },
-          ],
-          default: 0,
-        },
-      ])
-    ).ok;
+    (await confirmYes(
+      isHead ? 'Amend HEAD with this message?' : 'Apply rewrite (history will change)?',
+    ));
   if (!ok) {
     borderLine();
     abortMessage();

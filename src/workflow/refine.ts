@@ -1,6 +1,5 @@
 import chalk from 'chalk';
 import ora from 'ora';
-import inquirer from 'inquirer';
 import type { AppConfig } from '../config.js';
 import { getCacheDir } from '../config.js';
 import { buildRefineMessages } from '../prompt.js';
@@ -10,6 +9,7 @@ import type { CommitPlan } from '../types.js';
 import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { prompt } from './util.js';
+import { confirmYes } from './confirm.js';
 import { getBranchTicketPrefix } from '../git.js';
 import { splitTicketPrefix } from '../guardrails.js';
 
@@ -131,22 +131,7 @@ export async function runRefine(config: AppConfig, options: any) {
     });
 
     borderLine();
-    const ok =
-      config.yes ||
-      (
-        await inquirer.prompt([
-          {
-            type: 'list',
-            name: 'ok',
-            message: 'Use the commit?',
-            choices: [
-              { name: 'Yes', value: true },
-              { name: 'No', value: false },
-            ],
-            default: 0,
-          },
-        ])
-      ).ok;
+    const ok = config.yes || (await confirmYes('Use the commit?'));
 
     if (!ok) {
       borderLine();
