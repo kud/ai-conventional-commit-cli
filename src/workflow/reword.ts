@@ -5,7 +5,7 @@ import { createProvider, extractJSON } from '../model/provider.js';
 import { formatCommitTitle } from '../title-format.js';
 import { buildRefineMessages } from '../prompt.js';
 import {
-  animateHeaderBase,
+  printHeader,
   borderLine,
   sectionTitle,
   renderCommitBlock,
@@ -62,7 +62,7 @@ export async function runReword(config: AppConfig, hash: string): Promise<number
   }
 
   if (process.stdout.isTTY) {
-    await animateHeaderBase('ai-conventional-commit', config.model);
+    printHeader(config.model);
     borderLine();
   }
 

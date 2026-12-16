@@ -1,37 +1,9 @@
 import chalk from 'chalk';
 import type { CommitFailure } from '../git.js';
 
-export function animateHeaderBase(text = 'ai-conventional-commit', modelSegment?: string) {
-  const mainText = text;
-  const modelSeg = modelSegment ? ` (using ${modelSegment})` : '';
-
-  if (!process.stdout.isTTY || process.env.AICC_NO_ANIMATION) {
-    if (modelSeg) console.log('\n\u250C ' + chalk.bold(mainText) + chalk.dim(modelSeg));
-    else console.log('\n\u250C ' + chalk.bold(mainText));
-    return Promise.resolve();
-  }
-  const palette = [
-    '#3a0d6d',
-    '#5a1ea3',
-    '#7a32d6',
-    '#9a4dff',
-    '#b267ff',
-    '#c37dff',
-    '#b267ff',
-    '#9a4dff',
-    '#7a32d6',
-    '#5a1ea3',
-  ];
-  process.stdout.write('\n');
-  return palette
-    .reduce(async (p, color) => {
-      await p; // sequential
-      const frame = chalk.bold.hex(color)(mainText);
-      if (modelSeg) process.stdout.write('\r\u250C ' + frame + chalk.dim(modelSeg));
-      else process.stdout.write('\r\u250C ' + frame);
-      await new Promise((r) => setTimeout(r, 60));
-    }, Promise.resolve())
-    .then(() => process.stdout.write('\n'));
+export function printHeader(model?: string) {
+  const title = chalk.bold.hex('#9a4dff')('ai-conventional-commit');
+  console.log('\n┌ ' + title + (model ? chalk.dim(` (using ${model})`) : ''));
 }
 
 export function borderLine(content?: string) {
@@ -95,6 +67,29 @@ export function stagedChangesMoved(paths: string[], opts: { quiet: boolean }) {
   if (!opts.quiet) abortMessage();
 }
 
+const alreadyShown = new WeakSet<object>();
+
+const markShown = (error: unknown) => {
+  if (typeof error === 'object' && error) alreadyShown.add(error);
+};
+
+// Turns whatever ended the run into one readable message and an exit code. A stack trace only
+// helps whoever works on this tool, so it waits for AICC_DEBUG.
+export function runFailed(error: any): number {
+  if (error?.name === 'ExitPromptError') {
+    const interrupted = /SIGINT/.test(error.message);
+    process.stderr.write(
+      interrupted
+        ? '✖ Cancelled.\n'
+        : '✖ Nobody answered, so nothing was committed. Use --yes to commit without asking.\n',
+    );
+    return interrupted ? 130 : 1;
+  }
+  if (!alreadyShown.has(error)) process.stderr.write(`✖ ${error?.message || error}\n`);
+  if (process.env.AICC_DEBUG === 'true' && error?.stack) process.stderr.write(error.stack + '\n');
+  return 1;
+}
+
 // Same contract as createPhasedSpinner, without the spinner: nothing is drawn while
 // steps succeed, and a failing step still names itself on stderr.
 export function createQuietSteps() {
@@ -104,6 +99,7 @@ export function createQuietSteps() {
         return await fn();
       } catch (e: any) {
         process.stderr.write(chalk.red('✖') + ` ${l} failed: ${e?.message || e}\n`);
+        markShown(e);
         throw e;
       }
     },
@@ -187,6 +183,7 @@ export function createPhasedSpinner(oraLib: any) {
         stopAnim();
         const msg = `${l} failed: ${e?.message || e}`.replace(/^\s+/, '');
         spinner.fail(msg);
+        markShown(e);
         throw e;
       }
     },

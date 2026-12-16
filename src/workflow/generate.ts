@@ -26,7 +26,7 @@ import { join } from 'node:path';
 import { select } from '@inquirer/prompts';
 
 import {
-  animateHeaderBase,
+  printHeader,
   borderLine,
   sectionTitle,
   abortMessage,
@@ -95,7 +95,7 @@ async function _runGenerate(
   const showSuggestion = !quiet || !config.yes;
 
   if (process.stdout.isTTY && !quiet) {
-    await animateHeaderBase('ai-conventional-commit', config.model);
+    printHeader(config.model);
     borderLine(); // blank spacer with left border
   }
 
