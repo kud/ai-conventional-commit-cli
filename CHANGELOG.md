@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 
 ---
 
+## 4.4.2 — 2026-12-16
+
+### Fixes
+
+- Answering "No" in `reword` or `refine` now really means no: before, it went ahead anyway, amending the commit or rewriting history. Ctrl-C also counts as no. ([10d4fe8](https://github.com/kud/ai-conventional-commit-cli/commit/10d4fe86d7f1aca57b88fed7dc525472850e7b8e))
+
+<details>
+<summary>Internal (7 commits)</summary>
+
+- Dependency updates, weekly grouped update checks, ignored env files and a shared leak check in CI.
+
+</details>
+
+---
+
 ## 4.4.1 — 2026-11-18
 
 ### Fixes
