@@ -4,6 +4,30 @@ All notable changes to this project are documented here.
 
 ---
 
+## 4.5.0 — 2026-12-16
+
+### Highlights
+
+- Values that look like secrets are now hidden from the model. If the commit adds one, a warning gives the file and line, never the value. It is only a warning: the secret is still in the commit. The privacy page lists what the check cannot see. ([647ca07](https://github.com/kud/ai-conventional-commit-cli/commit/647ca07f05a6c9ec26f4e7c68f6f89c5b8072b79))
+
+### Fixes
+
+- If the staged files change while the message is being written, nothing is committed and the run says which files changed. ([4f36483](https://github.com/kud/ai-conventional-commit-cli/commit/4f3648312ab9a33ba7a011cd688bb050ce58ce92))
+- Ctrl-C stops the run and the model at once, and stopping the run any other way no longer leaves the model working behind it. ([c42a9db](https://github.com/kud/ai-conventional-commit-cli/commit/c42a9db1e7c889fe1e8b032cb813b55ef2cb56a9))
+- `claude/*` and `codex/*` models now have a time limit: two minutes, or `AICC_MODEL_TIMEOUT_MS`. ([c42a9db](https://github.com/kud/ai-conventional-commit-cli/commit/c42a9db1e7c889fe1e8b032cb813b55ef2cb56a9))
+- An Enter pressed while waiting no longer accepts a suggestion you have not seen. ([c42a9db](https://github.com/kud/ai-conventional-commit-cli/commit/c42a9db1e7c889fe1e8b032cb813b55ef2cb56a9))
+- Lock files, build output and other generated files are really left out of what the model reads, as the privacy page says. ([8866c35](https://github.com/kud/ai-conventional-commit-cli/commit/8866c353ac5cfef0926f4ccbd0df6c0877e8fc61))
+- File names with accents or quotes, and lines starting with `--` or `++`, now reach the model correctly. ([8866c35](https://github.com/kud/ai-conventional-commit-cli/commit/8866c353ac5cfef0926f4ccbd0df6c0877e8fc61))
+- A file that only turned into a symlink can be committed. ([8866c35](https://github.com/kud/ai-conventional-commit-cli/commit/8866c353ac5cfef0926f4ccbd0df6c0877e8fc61))
+- `reword HEAD` leaves staged work staged instead of adding it to the commit. ([2365e90](https://github.com/kud/ai-conventional-commit-cli/commit/2365e90d16e8cbc0f12d0c6629344bb618298bb5))
+- A failed run gives its reason once, without a stack trace. ([2365e90](https://github.com/kud/ai-conventional-commit-cli/commit/2365e90d16e8cbc0f12d0c6629344bb618298bb5))
+
+### Performance
+
+- Runs in a terminal start 0.6 seconds sooner, without the title animation. ([2365e90](https://github.com/kud/ai-conventional-commit-cli/commit/2365e90d16e8cbc0f12d0c6629344bb618298bb5))
+
+---
+
 ## 4.4.2 — 2026-12-16
 
 ### Fixes
