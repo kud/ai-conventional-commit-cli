@@ -25,7 +25,7 @@ import { join } from 'node:path';
 import { select } from '@inquirer/prompts';
 
 import {
-  animateHeaderBase,
+  printHeader,
   borderLine,
   sectionTitle,
   abortMessage,
@@ -64,7 +64,7 @@ async function _runSplit(
   }
 
   if (process.stdout.isTTY) {
-    await animateHeaderBase('ai-conventional-commit', config.model);
+    printHeader(config.model);
     borderLine();
   }
 

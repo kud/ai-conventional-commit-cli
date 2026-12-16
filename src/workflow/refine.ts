@@ -36,7 +36,7 @@ function saveSession(session: StoredSession) {
 }
 
 import {
-  animateHeaderBase,
+  printHeader,
   borderLine,
   sectionTitle,
   abortMessage,
@@ -60,7 +60,7 @@ export async function runRefine(config: AppConfig, options: any) {
   }
 
   if (process.stdout.isTTY) {
-    await animateHeaderBase('ai-conventional-commit', config.model);
+    printHeader(config.model);
     borderLine();
   }
 

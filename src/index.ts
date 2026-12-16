@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { select } from '@inquirer/prompts';
 import { resolveQuiet } from './workflow/quiet.js';
+import { runFailed } from './workflow/ui.js';
 import type { AppConfig } from './config.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -27,8 +28,8 @@ const verboseOption = () =>
       'Always show the full output, even when stdout is not a terminal (env AICC_QUIET=0)',
   });
 
-// In quiet mode stdout carries only the success line, so an error clipanion would print
-// to stdout goes to stderr instead: a failed run is never silent and never mistaken for output.
+// Errors are caught here rather than left to clipanion, which prints them to stdout, as an
+// "Internal Error" with a stack trace.
 async function generateWithOutputMode(
   command: Command,
   config: AppConfig,
@@ -40,12 +41,14 @@ async function generateWithOutputMode(
     configured: config.quiet,
     isTTY: process.stdout.isTTY,
   });
-  if (!config.quiet) return runGenerate(config);
   try {
     return await runGenerate(config);
   } catch (error: any) {
-    command.context.stderr.write(command.cli.error(error, { command }));
-    return 1;
+    if (error?.clipanion) {
+      command.context.stderr.write(command.cli.error(error, { command }));
+      return 1;
+    }
+    return runFailed(error);
   }
 }
 

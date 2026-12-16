@@ -80,6 +80,7 @@ export const createSandbox = async () => {
 
   const run = (args: string[], extraEnv: Record<string, string> = {}) =>
     execa(CLI_COMMAND[0], [...CLI_COMMAND.slice(1), ...args], {
+      stdin: 'ignore',
       cwd: repo,
       reject: false,
       extendEnv: false,

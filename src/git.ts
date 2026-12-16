@@ -227,8 +227,10 @@ const runCommit = async (args: string[]): Promise<CommitResult> => {
 export const createCommit = async (title: string, body?: string): Promise<CommitResult> =>
   runCommit(['-m', body ? [title, body].join('\n\n') : title]);
 
+// `--only` with no path changes the message alone; without it, anything staged would be
+// folded into the commit as well.
 export const amendCommit = async (message: string): Promise<CommitResult> =>
-  runCommit(['--amend', '-m', message]);
+  runCommit(['--amend', '--only', '-m', message]);
 
 // Helpers for multi-commit split staging
 export const resetIndex = async () => {
