@@ -10,12 +10,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const CLI_COMMAND = [
   process.execPath,
-  join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'),
+  // As a loader rather than its own command, so a signal reaches the CLI itself.
+  '--import',
+  pathToFileURL(join(ROOT, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href,
   join(ROOT, 'src', 'index.ts'),
 ];
 

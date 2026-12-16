@@ -3,10 +3,11 @@ import { createServer, type AddressInfo } from 'node:net';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { createOpencodeClient } from '@opencode-ai/sdk/v2';
 import Anthropic from '@anthropic-ai/sdk';
 import chalk from 'chalk';
+import { killTree, modelTimeoutMs, runModelProcess, spawnModelProcess } from './child.js';
 
 const pTag = chalk.dim('[ai-cc]') + chalk.cyan('[provider]');
 const pdbg = (msg: string, pairs: Record<string, unknown> = {}) => {
@@ -76,15 +77,8 @@ export const createProvider = (model: string | undefined): Provider => {
   return new OpenCodeProvider(resolved);
 };
 
-const killProcessGroup = (pid: number, signal: NodeJS.Signals) => {
-  try {
-    process.kill(-pid, signal);
-  } catch {}
-};
-
 const gracefulKill = (proc: ChildProcess): Promise<void> => {
   if (proc.exitCode !== null || !proc.pid) return Promise.resolve();
-  const pgid = proc.pid;
 
   return new Promise<void>((resolve) => {
     const onExit = () => {
@@ -93,12 +87,12 @@ const gracefulKill = (proc: ChildProcess): Promise<void> => {
     };
     proc.once('exit', onExit);
 
-    killProcessGroup(pgid, 'SIGTERM');
+    killTree(proc, 'SIGTERM');
 
     const timer = setTimeout(() => {
       proc.off('exit', onExit);
       proc.once('exit', () => resolve());
-      killProcessGroup(pgid, 'SIGKILL');
+      killTree(proc, 'SIGKILL');
     }, 1000);
   });
 };
@@ -129,48 +123,28 @@ export class OpenCodeProvider implements Provider {
   private readonly timeoutMs: number;
   private readonly startupTimeoutMs: number;
   private readonly debug: boolean;
-  private readonly exitHandler: () => void;
-  private syncClose: (() => void) | null = null;
   private serverProc: ChildProcess | null = null;
   private abortTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private model: string) {
-    this.timeoutMs = parseInt(process.env.AICC_MODEL_TIMEOUT_MS || '120000', 10);
+    this.timeoutMs = modelTimeoutMs();
     this.startupTimeoutMs = parseInt(process.env.AICC_OPENCODE_STARTUP_TIMEOUT_MS || '30000', 10);
     this.debug = process.env.AICC_DEBUG === 'true';
     this.abortTimer = setTimeout(() => this.ac.abort(), this.timeoutMs);
     this.abortTimer.unref?.();
-
-    this.exitHandler = () => {
-      this.syncClose?.();
-      void this._closeServer();
-    };
-    process.once('exit', this.exitHandler);
-    process.once('SIGINT', this.exitHandler);
-    process.once('SIGTERM', this.exitHandler);
-  }
-
-  private async _closeServer(): Promise<void> {
-    try {
-      if (this.abortTimer) {
-        clearTimeout(this.abortTimer);
-        this.abortTimer = null;
-      }
-      if (this.serverProc) {
-        await gracefulKill(this.serverProc);
-        this.serverProc = null;
-      }
-      this.ac.abort();
-      this.warmPromise?.catch(() => {});
-    } finally {
-      process.off('exit', this.exitHandler);
-      process.off('SIGINT', this.exitHandler);
-      process.off('SIGTERM', this.exitHandler);
-    }
   }
 
   async close(): Promise<void> {
-    return this._closeServer();
+    if (this.abortTimer) {
+      clearTimeout(this.abortTimer);
+      this.abortTimer = null;
+    }
+    if (this.serverProc) {
+      await gracefulKill(this.serverProc);
+      this.serverProc = null;
+    }
+    this.ac.abort();
+    this.warmPromise?.catch(() => {});
   }
 
   name() {
@@ -201,13 +175,15 @@ export class OpenCodeProvider implements Provider {
     const originalXDG = process.env.XDG_CONFIG_HOME;
     process.env.XDG_CONFIG_HOME = join(tmpdir(), `aicc-${process.pid}`);
 
-    const proc = spawn('opencode', ['serve', `--hostname=127.0.0.1`, `--port=${port}`], {
-      detached: true,
-      env: { ...process.env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ mcp: {} }) },
-    });
+    const proc = spawnModelProcess(
+      'opencode',
+      ['serve', `--hostname=127.0.0.1`, `--port=${port}`],
+      {
+        env: { ...process.env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ mcp: {} }) },
+      },
+    );
 
     this.serverProc = proc;
-    this.syncClose = () => killProcessGroup(proc.pid!, 'SIGKILL');
 
     // Restore env immediately — the child already captured it at spawn time.
     if (originalXDG === undefined) delete process.env.XDG_CONFIG_HOME;
@@ -252,7 +228,7 @@ export class OpenCodeProvider implements Provider {
       });
       this.ac.signal.addEventListener('abort', () => {
         clearTimeout(id);
-        killProcessGroup(proc.pid!, 'SIGKILL');
+        killTree(proc, 'SIGKILL');
         reject(new Error('Aborted'));
       });
     });
@@ -468,47 +444,22 @@ export class ClaudeCliProvider implements Provider {
     if (this.debug)
       pdbg('spawning claude cli', { model: this.modelAlias, promptChars: prompt.length });
 
-    return new Promise<string>((resolve, reject) => {
-      const proc = spawn('claude', args, { cwd: tmpdir(), env: buildClaudeCliEnv(process.env) });
-
-      proc.stdin?.write(prompt);
-      proc.stdin?.end();
-
-      let stdout = '';
-      let stderr = '';
-
-      proc.stdout?.on('data', (chunk: Buffer) => {
-        stdout += chunk.toString();
-      });
-      proc.stderr?.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString();
-      });
-
-      proc.on('error', reject);
-      proc.on('exit', (code) => {
-        const envelope = parseResultEnvelope(stdout);
-
-        if (envelope?.is_error) {
-          reject(new Error(`claude cli error: ${envelope.result}`));
-          return;
-        }
-        if (code !== 0) {
-          reject(
-            new Error(`claude cli exited with code ${code}: ${stderr || stdout || '(no output)'}`),
-          );
-          return;
-        }
-        if (!envelope) {
-          reject(new Error(`Failed to parse claude cli output:\n${stdout}`));
-          return;
-        }
-
-        const result =
-          typeof envelope.result === 'string' ? envelope.result : JSON.stringify(envelope.result);
-        if (this.debug) pdbg('claude cli response', { resultChars: result.length });
-        resolve(result);
-      });
+    const { code, stdout, stderr } = await runModelProcess('claude', args, {
+      cwd: tmpdir(),
+      env: buildClaudeCliEnv(process.env),
+      input: prompt,
     });
+    const envelope = parseResultEnvelope(stdout);
+
+    if (envelope?.is_error) throw new Error(`claude cli error: ${envelope.result}`);
+    if (code !== 0)
+      throw new Error(`claude cli exited with code ${code}: ${stderr || stdout || '(no output)'}`);
+    if (!envelope) throw new Error(`Failed to parse claude cli output:\n${stdout}`);
+
+    const result =
+      typeof envelope.result === 'string' ? envelope.result : JSON.stringify(envelope.result);
+    if (this.debug) pdbg('claude cli response', { resultChars: result.length });
+    return result;
   }
 }
 
@@ -577,49 +528,23 @@ export class CodexCliProvider implements Provider {
     if (this.debug)
       pdbg('spawning codex cli', { model: this.modelAlias, promptChars: prompt.length });
 
-    return new Promise<string>((resolve, reject) => {
-      const cleanup = () => {
-        try {
-          rmSync(dir, { recursive: true, force: true });
-        } catch {}
-      };
+    try {
+      // stdout is the agent's live trace, ignored in favour of --output-last-message.
+      const { code, stderr } = await runModelProcess('codex', args, { input: prompt });
+      if (code !== 0) throw new Error(`codex cli exited with code ${code}: ${stderr}`);
 
-      const proc = spawn('codex', args);
-
-      proc.stdin?.write(prompt);
-      proc.stdin?.end();
-
-      let stderr = '';
-      // stdout is the agent's live trace — ignored in favour of --output-last-message.
-      proc.stderr?.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString();
-      });
-
-      proc.on('error', (err) => {
-        cleanup();
-        reject(err);
-      });
-      proc.on('exit', (code) => {
-        if (code !== 0) {
-          cleanup();
-          reject(new Error(`codex cli exited with code ${code}: ${stderr}`));
-          return;
-        }
-        try {
-          const result = readFileSync(outPath, 'utf8').trim();
-          if (!result) {
-            reject(new Error(`codex cli produced no final message.\n${stderr}`));
-            return;
-          }
-          if (this.debug) pdbg('codex cli response', { resultChars: result.length });
-          resolve(result);
-        } catch (e: any) {
-          reject(new Error(`Failed to read codex cli output: ${e.message}\n${stderr}`));
-        } finally {
-          cleanup();
-        }
-      });
-    });
+      let result: string;
+      try {
+        result = readFileSync(outPath, 'utf8').trim();
+      } catch (e: any) {
+        throw new Error(`Failed to read codex cli output: ${e.message}\n${stderr}`, { cause: e });
+      }
+      if (!result) throw new Error(`codex cli produced no final message.\n${stderr}`);
+      if (this.debug) pdbg('codex cli response', { resultChars: result.length });
+      return result;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 }
 

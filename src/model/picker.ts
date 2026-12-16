@@ -1,4 +1,5 @@
 import { select } from '@inquirer/prompts';
+import { discardTypeAhead } from '../workflow/type-ahead.js';
 import { discoverModels, type DiscoveryDeps } from './discovery.js';
 
 export const isTimeoutError = (e: unknown): boolean =>
@@ -24,6 +25,7 @@ export const pickModelOnTimeout = async (
   ];
 
   console.error('');
+  await discardTypeAhead();
   return select({
     message: `"${timedOutModel}" timed out — pick another model to retry:`,
     choices,
