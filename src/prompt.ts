@@ -2,6 +2,7 @@ import type { AppConfig } from './config.js';
 import type { StyleProfile, CommitPlan } from './types.js';
 import type { FileDiff } from './types.js';
 import chalk from 'chalk';
+import { redactDiff, redactText } from './redact.js';
 
 const GLOB_TOKENS: Record<string, string> = {
   '**/': '(?:.*/)?', // any folder, or none: `**/yarn.lock` also means the one at the root
@@ -133,7 +134,8 @@ export const buildGenerationMessages = (opts: {
   mode: 'single' | 'split';
   desiredCommits?: number;
 }): Array<{ role: 'system' | 'user'; content: string }> => {
-  const { files, style, config, mode, desiredCommits } = opts;
+  const { style, config, mode, desiredCommits } = opts;
+  const { files } = redactDiff(opts.files);
   const diff = summarizeDiffForPrompt(
     files,
     config.privacy,
@@ -237,7 +239,12 @@ export const buildRefineMessages = (opts: {
   config: AppConfig;
 }): Array<{ role: 'system' | 'user' | 'assistant'; content: string }> => {
   const { originalPlan, index, instructions, config } = opts;
-  const target = originalPlan.commits[index];
+  const original = originalPlan.commits[index];
+  const target = {
+    ...original,
+    title: redactText(original.title),
+    body: original.body && redactText(original.body),
+  };
   const spec: string[] = [];
   spec.push('Purpose: Refine a single Conventional Commit message while preserving intent.');
   spec.push('Locale: en');
@@ -263,7 +270,7 @@ export const buildRefineMessages = (opts: {
     { role: 'system', content: spec.join('\n') },
     {
       role: 'user',
-      content: `Current commit object:\n${JSON.stringify(target, null, 2)}\nInstructions:\n${instructions.join('\n') || 'None'}\nRefine now.`,
+      content: `Current commit object:\n${JSON.stringify(target, null, 2)}\nInstructions:\n${redactText(instructions.join('\n')) || 'None'}\nRefine now.`,
     },
   ];
 };
