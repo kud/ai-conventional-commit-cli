@@ -7,7 +7,7 @@
 [![npm](https://img.shields.io/npm/v/%40kud%2Fai-conventional-commit-cli?style=flat-square&color=CB3837&logo=npm&logoColor=white)](https://www.npmjs.com/package/@kud/ai-conventional-commit-cli)
 [![MIT](https://img.shields.io/badge/licence-MIT-22C55E?style=flat-square)](LICENSE)
 
-**Opinionated, style-aware AI assistant for crafting and splitting git commits (opencode-based, provider-agnostic).**
+**Opinionated, style-aware AI assistant for crafting git commits (opencode-based, provider-agnostic).**
 
 <a href="https://kud.io/projects/ai-conventional-commit-cli">Website</a> · <a href="https://kud.io/projects/ai-conventional-commit-cli/docs">Documentation</a>
 
@@ -16,7 +16,6 @@
 ## Features
 
 - **AI-generated conventional commits** — reads your staged diff and produces a Conventional Commits-compliant message in one command.
-- **Smart commit splitting** — clusters hunks semantically and proposes multiple atomic commits, each selectively staged and applied.
 - **Gitmoji style support** — `standard`, `gitmoji` (emoji + type), and `gitmoji-pure` (emoji only) modes out of the box.
 - **Refine & reword** — iteratively reshape the last commit's wording, or reword any past commit by hash or interactive pick.
 - **Plugin system** — register custom `transform` and `validate` hooks to enforce team conventions or post-process candidates.
@@ -34,11 +33,6 @@ npm install -g @kud/ai-conventional-commit-cli
 $ git add .
 $ ai-conventional-commit
 ✔ feat(api): add pagination metadata to list endpoint
-
-$ ai-conventional-commit split
-1. refactor(parser): simplify token scanning
-2. feat(parser): support negated glob segments
-3. test(parser): add cases for brace + extglob combos
 
 $ ai-conventional-commit refine --shorter
 $ ai-conventional-commit refine --scope ui

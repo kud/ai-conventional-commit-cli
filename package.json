@@ -2,7 +2,7 @@
   "name": "@kud/ai-conventional-commit-cli",
   "version": "4.4.2",
   "type": "module",
-  "description": "Opinionated, style-aware AI assistant for crafting and splitting git commits (opencode-based, provider-agnostic).",
+  "description": "Opinionated, style-aware AI assistant for crafting git commits (opencode-based, provider-agnostic).",
   "bin": {
     "ai-conventional-commit": "dist/index.js"
   },

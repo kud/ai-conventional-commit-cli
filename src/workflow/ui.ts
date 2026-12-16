@@ -93,6 +93,16 @@ export function runFailed(error: any): number {
 
 const MAX_LISTED_SECRETS = 10;
 
+export function splitRefused() {
+  process.stderr.write(
+    [
+      '✖ split is switched off: it could commit changes you had not staged, leave files out, and put them under the wrong message.',
+      'Nothing was changed. Stage one group of changes at a time with git add, and run ai-conventional-commit for each.',
+      '',
+    ].join('\n'),
+  );
+}
+
 // On stderr and before the model is called, so that it shows whatever happens next. The value
 // itself never appears here.
 export function secretsHidden(added: SecretFinding[], hiddenElsewhere: number) {
