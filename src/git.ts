@@ -5,71 +5,118 @@ import type { FileDiff } from './types.js';
 
 const git = simpleGit();
 
-export const ensureStagedChanges = async (): Promise<boolean> => {
-  const status = await git.status();
-  return status.staged.length > 0 || status.renamed.length > 0;
+// The parser below reads this exact format, so anything a git config could change about it
+// (prefixes, quoting, an external diff tool, a limit to the current folder) is set here.
+export const getStagedDiffRaw = async (): Promise<string> => {
+  const { stdout } = await execa(
+    'git',
+    [
+      '-c',
+      'core.quotePath=false',
+      'diff',
+      '--cached',
+      '--unified=3',
+      '--no-color',
+      '--no-ext-diff',
+      '--no-relative',
+      '--submodule=short',
+      '--ignore-submodules=none',
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+      '-M',
+    ],
+    { maxBuffer: Infinity },
+  );
+  return stdout;
 };
 
-export const getStagedDiffRaw = async (): Promise<string> => {
-  return git.diff(['--cached', '--unified=3', '--no-color', '-M']);
+const ESCAPES: Record<string, string> = {
+  a: '\x07',
+  b: '\b',
+  t: '\t',
+  n: '\n',
+  v: '\v',
+  f: '\f',
+  r: '\r',
+};
+
+// Git wraps a path holding a quote, a backslash or a control character in double quotes.
+const unquotePath = (path: string): string =>
+  path.startsWith('"') && path.endsWith('"')
+    ? path
+        .slice(1, -1)
+        .replace(/\\([0-7]{3}|.)/g, (_, code: string) =>
+          code.length === 3 ? String.fromCharCode(parseInt(code, 8)) : (ESCAPES[code] ?? code),
+        )
+    : path;
+
+// `a/x b/x`: both halves are the same unless the file was renamed, and then the exact name
+// follows on its own `rename to` line.
+const pathFromDiffHeader = (names: string): string => {
+  const quoted = names.match(/"b\/(?:[^"\\]|\\.)*"$/);
+  if (quoted) return unquotePath(quoted[0]).slice(2);
+  const half = names.slice((names.length + 1) / 2);
+  if (names === `a/${half.slice(2)} ${half}`) return half.slice(2);
+  return names.slice(names.lastIndexOf(' b/') + 3);
 };
 
 const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/;
 
 export const parseDiffFromRaw = (raw: string): FileDiff[] => {
-  if (!raw.trim()) return [];
-  const lines = raw.split('\n');
   const files: FileDiff[] = [];
   let currentFile: FileDiff | null = null;
-  for (const line of lines) {
-    if (line.startsWith('diff --git a/')) {
-      const pathMatch = line.match(/diff --git a\/(.+?) b\/(.+)$/);
-      if (pathMatch) {
-        const file = pathMatch[2];
-        currentFile = { file, hunks: [], additions: 0, deletions: 0 } as FileDiff;
-        files.push(currentFile);
+  // Lines the current hunk still owes, by its own header. Until they are all read a line is
+  // content whatever it looks like: a deleted SQL or Lua comment reads `--- comment`.
+  let oldLeft = 0;
+  let newLeft = 0;
+
+  for (const line of raw.split('\n')) {
+    const hunk = currentFile?.hunks.at(-1);
+    if (currentFile && hunk && (oldLeft > 0 || newLeft > 0)) {
+      hunk.lines.push(line);
+      if (line.startsWith('+')) {
+        currentFile.additions++;
+        newLeft--;
+      } else if (line.startsWith('-')) {
+        currentFile.deletions++;
+        oldLeft--;
+      } else if (!line.startsWith('\\')) {
+        oldLeft--;
+        newLeft--;
       }
       continue;
     }
-    if (line.startsWith('diff --git')) continue;
-    if (line.startsWith('index ')) continue;
-    if (line.startsWith('similarity index ')) continue;
-    if (line.startsWith('rename from ')) continue;
-    if (line.startsWith('rename to ')) continue;
-    if (/^deleted file mode /.test(line)) {
-      if (currentFile) currentFile.deleted = true;
+
+    if (line.startsWith('diff --git ')) {
+      const file = pathFromDiffHeader(line.slice('diff --git '.length));
+      currentFile = { file, hunks: [], additions: 0, deletions: 0 };
+      files.push(currentFile);
       continue;
     }
-    if (line.startsWith('--- ')) continue;
-    if (line.startsWith('+++ ')) continue;
+    if (!currentFile) continue;
 
-    if (line.startsWith('@@')) {
-      if (!currentFile) continue;
+    if (line.startsWith('rename to ')) {
+      currentFile.file = unquotePath(line.slice('rename to '.length));
+    } else if (line.startsWith('deleted file mode ')) {
+      currentFile.deleted = true;
+    } else if (line.startsWith('\\')) {
+      hunk?.lines.push(line);
+    } else {
       const m = line.match(HUNK_HEADER_RE);
       if (!m) continue;
-      const from = parseInt(m[1], 10);
-      const fromLen = parseInt(m[2] || '1', 10);
-      const to = parseInt(m[3], 10);
-      const toLen = parseInt(m[4] || '1', 10);
-      const ctx = m[5]?.trim() || '';
+      oldLeft = parseInt(m[2] ?? '1', 10);
+      newLeft = parseInt(m[4] ?? '1', 10);
       currentFile.hunks.push({
         file: currentFile.file,
         header: line,
-        from,
-        to,
-        added: toLen,
-        removed: fromLen,
+        from: parseInt(m[1], 10),
+        to: parseInt(m[3], 10),
+        added: newLeft,
+        removed: oldLeft,
         lines: [],
         hash: '',
-        functionContext: ctx || undefined,
+        functionContext: m[5]?.trim() || undefined,
       });
-      continue;
-    }
-    if (currentFile && currentFile.hunks.length) {
-      const hunk = currentFile.hunks[currentFile.hunks.length - 1];
-      hunk.lines.push(line);
-      if (line.startsWith('+') && !line.startsWith('+++')) currentFile.additions++;
-      if (line.startsWith('-') && !line.startsWith('---')) currentFile.deletions++;
     }
   }
   for (const f of files) {
@@ -84,39 +131,12 @@ export const parseDiffFromRaw = (raw: string): FileDiff[] => {
   return files;
 };
 
-export const parseDiff = async (): Promise<FileDiff[]> => {
-  const raw = await getStagedDiffRaw();
-  const parsed = parseDiffFromRaw(raw);
-  if (parsed.length === 0) {
-    const status = await git.status();
-    const allStaged = [
-      ...status.staged.map((f) => ({ file: f, hunks: [], additions: 0, deletions: 0 })),
-      ...status.renamed.map((r) => ({ file: r.to, hunks: [], additions: 0, deletions: 0 })),
-    ];
-    if (allStaged.length > 0) {
-      return allStaged;
-    }
-  }
-  return parsed;
-};
-
 export const getStagedFilesAndDiff = async (): Promise<{
   files: FileDiff[];
   hasStagedChanges: boolean;
 }> => {
-  const [raw, status] = await Promise.all([getStagedDiffRaw(), git.status()]);
-  const hasStagedChanges = status.staged.length > 0 || status.renamed.length > 0;
-  const parsed = parseDiffFromRaw(raw);
-  if (parsed.length === 0) {
-    return {
-      files: [
-        ...status.staged.map((f) => ({ file: f, hunks: [], additions: 0, deletions: 0 })),
-        ...status.renamed.map((r) => ({ file: r.to, hunks: [], additions: 0, deletions: 0 })),
-      ],
-      hasStagedChanges,
-    };
-  }
-  return { files: parsed, hasStagedChanges };
+  const files = parseDiffFromRaw(await getStagedDiffRaw());
+  return { files, hasStagedChanges: files.length > 0 };
 };
 
 export type StagedSnapshot = Map<string, string>;
@@ -132,6 +152,7 @@ export const readStagedSnapshot = async (): Promise<StagedSnapshot> => {
     '-z',
     '--no-abbrev',
     '--no-renames',
+    '--no-relative',
     '--ignore-submodules=none',
   ]);
   const fields = stdout.split('\0');
