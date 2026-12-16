@@ -11,7 +11,8 @@ import {
   diffStagedSnapshots,
 } from '../git.js';
 import { buildStyleProfile } from '../style.js';
-import { buildGenerationMessages } from '../prompt.js';
+import { buildGenerationMessages, matchesPattern } from '../prompt.js';
+import { redactDiff } from '../redact.js';
 import type { Provider } from '../model/provider.js';
 import { createProvider, extractJSON, validateModel } from '../model/provider.js';
 import { isTimeoutError, pickModelOnTimeout } from '../model/picker.js';
@@ -36,6 +37,7 @@ import {
   commitFailed,
   commitFailedQuiet,
   stagedChangesMoved,
+  secretsHidden,
   createQuietSteps,
 } from './ui.js';
 
@@ -150,6 +152,15 @@ async function _runGenerate(
     );
     borderLine();
   }
+
+  const { added, hiddenElsewhere } = redactDiff(files);
+  // Generated files are full of look-alikes, so only a known format counts there.
+  const generated = (file: string) =>
+    config.skipFilePatterns.some((pattern) => matchesPattern(file, pattern));
+  secretsHidden(
+    added.filter((secret) => secret.certain || !generated(secret.file)),
+    hiddenElsewhere,
+  );
 
   const phased = quiet ? createQuietSteps() : createPhasedSpinner(ora);
   const runStep = <T>(label: string, fn: () => Promise<T>) => phased.step(label, fn);

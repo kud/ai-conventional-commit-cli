@@ -18,6 +18,32 @@ variable or the `privacy` config key.
 Higher privacy reduces stylistic richness — choose based on your repository's
 sensitivity.
 
+## 🔑 Secrets
+
+Before anything is sent, values that look like secrets are replaced with
+`[secret removed]`, whatever the privacy mode. This covers added, removed and
+unchanged lines, and the messages sent by `reword` and `refine`.
+
+| What                                                                                                                                                | Treated as |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| Private key blocks                                                                                                                                  | a secret   |
+| Tokens with a known format: GitHub, GitLab, AWS key IDs, Slack, Anthropic, OpenAI, Stripe live, Google, npm, PyPI, SendGrid, Hugging Face           | a secret   |
+| A value assigned to a name ending in `password`, `token`, `secret`, `api_key` and the like, a password in a URL, a bearer token or a JSON Web Token | a guess    |
+
+When the commit adds one, a warning on stderr gives the file and line, never the
+value. **It is a warning only: the secret is still in the commit.**
+
+The check is a short list of patterns, not a secret scanner. It cannot see:
+
+- a secret with no known format and no telling name next to it, an AWS secret key on
+  its own for instance
+- an unquoted value with spaces around the `=`, or one split over several lines
+- anything encoded, or inside a binary file
+- a secret in a file name
+
+Keep a dedicated scanner in a pre-commit hook if secrets are a real risk in your
+repository.
+
 ## 🛡️ Skip-file defaults
 
 Files that add noise rather than signal are excluded from the AI prompt by

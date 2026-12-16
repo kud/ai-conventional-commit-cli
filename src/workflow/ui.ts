@@ -1,5 +1,6 @@
 import chalk from 'chalk';
 import type { CommitFailure } from '../git.js';
+import type { SecretFinding } from '../redact.js';
 
 export function printHeader(model?: string) {
   const title = chalk.bold.hex('#9a4dff')('ai-conventional-commit');
@@ -88,6 +89,30 @@ export function runFailed(error: any): number {
   if (!alreadyShown.has(error)) process.stderr.write(`✖ ${error?.message || error}\n`);
   if (process.env.AICC_DEBUG === 'true' && error?.stack) process.stderr.write(error.stack + '\n');
   return 1;
+}
+
+const MAX_LISTED_SECRETS = 10;
+
+// On stderr and before the model is called, so that it shows whatever happens next. The value
+// itself never appears here.
+export function secretsHidden(added: SecretFinding[], hiddenElsewhere: number) {
+  const lines: string[] = [];
+  if (added.length) {
+    const some = added.some((secret) => secret.certain);
+    lines.push(
+      `⚠ Secret warning: this commit ${some ? 'contains a secret' : 'may contain a secret'}. It was hidden from the model, but it is still in the commit:`,
+      ...added
+        .slice(0, MAX_LISTED_SECRETS)
+        .map(({ file, line, kind }) => `  ${file}:${line} ${kind}`),
+    );
+    if (added.length > MAX_LISTED_SECRETS)
+      lines.push(`  and ${added.length - MAX_LISTED_SECRETS} more`);
+  } else if (hiddenElsewhere > 0) {
+    lines.push(
+      `ℹ Hid ${hiddenElsewhere} possible ${hiddenElsewhere === 1 ? 'secret' : 'secrets'} in removed or unchanged lines from the model.`,
+    );
+  }
+  if (lines.length) process.stderr.write(lines.join('\n') + '\n');
 }
 
 // Same contract as createPhasedSpinner, without the spinner: nothing is drawn while
