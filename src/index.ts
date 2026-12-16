@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { Cli, Command, Option } from 'clipanion';
 import { runGenerate } from './workflow/generate.js';
-import { runSplit } from './workflow/split.js';
 import { runRefine } from './workflow/refine.js';
 import { loadConfig } from './config.js';
 import { readFileSync } from 'fs';
@@ -9,7 +8,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { select } from '@inquirer/prompts';
 import { resolveQuiet } from './workflow/quiet.js';
-import { runFailed } from './workflow/ui.js';
+import { runFailed, splitRefused } from './workflow/ui.js';
 import type { AppConfig } from './config.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -62,11 +61,10 @@ class RootCommand extends Command {
   static paths = [[]];
   static usage = Command.Usage({
     description: 'Generate a conventional commit message (default command).',
-    details: `Commands:\n\n⋅ generate: Generate a single commit (default)\n\n⋅ split: Plan & apply multiple smaller commits\n\n⋅ refine: Refine last (or indexed) commit\n\n⋅ models: List or pick AI models (opencode)\n\n⋅ config show: Show merged config + sources\n\n⋅ config get <key>: Get a single config value\n\n⋅ config set <k> <v>: Persist a global config value\n\nRefine Options:\n\n⋅ --shorter: Make message more concise\n\n⋅ --longer: Expand message with detail\n\n⋅ --scope <scope>: Add or replace scope\n\n⋅ --index <n>: Target commit from previous split`,
+    details: `Commands:\n\n⋅ generate: Generate a single commit (default)\n\n⋅ split: Switched off\n\n⋅ refine: Refine last (or indexed) commit\n\n⋅ models: List or pick AI models (opencode)\n\n⋅ config show: Show merged config + sources\n\n⋅ config get <key>: Get a single config value\n\n⋅ config set <k> <v>: Persist a global config value\n\nRefine Options:\n\n⋅ --shorter: Make message more concise\n\n⋅ --longer: Expand message with detail\n\n⋅ --scope <scope>: Add or replace scope\n\n⋅ --index <n>: Target commit from previous split`,
     examples: [
       ['Generate with gitmoji style', 'ai-conventional-commit --style gitmoji'],
       ['One-line output for scripts', 'ai-conventional-commit --yes --quiet'],
-      ['Split staged changes', 'ai-conventional-commit split --max 3'],
 
       ['Pick & save default model', 'ai-conventional-commit models -i --save'],
       ['Set style globally', 'ai-conventional-commit config set style gitmoji'],
@@ -147,41 +145,19 @@ class GenerateCommand extends Command {
   }
 }
 
+// Still registered, so that a script calling it learns why instead of "unknown command".
 class SplitCommand extends Command {
   static paths = [[`split`]];
   static usage = Command.Usage({
-    description: 'Propose multiple smaller conventional commits for current staged diff.',
-    details: `Analyze staged changes, group them logically, and propose multiple conventional commit titles + bodies. Use --max to limit proposals. Each proposal obeys style + guardrails.`,
-    examples: [
-      ['Default split (standard style)', 'ai-conventional-commit split'],
-      [
-        'Limit to 3 proposals with gitmoji style',
-        'ai-conventional-commit split --max 3 --style gitmoji',
-      ],
-    ],
+    description: 'Switched off: it could lose or mislabel changes.',
+    details: `Stops with exit code 1 and changes nothing. Stage each group of changes with git add and commit it on its own.`,
   });
-  max = Option.String('--max', { description: 'Max proposed commits', required: false });
-  style = Option.String('--style', {
-    required: false,
-    description: 'Title style: standard | gitmoji | gitmoji-pure',
-  });
-
-  model = Option.String('-m,--model', {
-    required: false,
-    description: 'Model provider/name override',
-  });
-
-  yes = Option.Boolean('-y,--yes', false, {
-    description: 'Auto-confirm commit without prompting',
-  });
+  // Whatever it is called with, the answer is the same.
+  args = Option.Proxy();
 
   async execute() {
-    const config = await loadConfig();
-    if (this.style) config.style = this.style as any;
-
-    if (this.model) config.model = this.model;
-    if (this.yes) config.yes = this.yes;
-    return runSplit(config, this.max ? parseInt(this.max, 10) : undefined);
+    splitRefused();
+    return 1;
   }
 }
 
