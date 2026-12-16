@@ -18,6 +18,7 @@ import { isTimeoutError, pickModelOnTimeout } from '../model/picker.js';
 import { loadPlugins, applyTransforms, runValidations } from '../plugins.js';
 import { checkCandidate, splitTicketPrefix } from '../guardrails.js';
 import { formatCommitTitle } from '../title-format.js';
+import { discardTypeAhead } from './type-ahead.js';
 import { truncateMiddle } from './util.js';
 import { formatQuietLine, readHeadSummary } from './quiet.js';
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
@@ -266,6 +267,7 @@ function saveSession(data: any) {
 }
 
 async function selectYesNo(): Promise<boolean> {
+  await discardTypeAhead();
   const choice = await select({
     message: 'Use the commit?',
     choices: [

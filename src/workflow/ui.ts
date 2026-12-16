@@ -143,6 +143,8 @@ export function createPhasedSpinner(oraLib: any) {
   const spinner = oraLib({
     text: chalk.bold(label),
     spinner: 'dots',
+    // Otherwise ora puts the terminal in raw mode and Ctrl-C never becomes a signal.
+    discardStdin: false,
     ...(forceSpinner ? { isEnabled: true } : {}),
   }).start();
   let interval: any = null;
