@@ -7,6 +7,8 @@ import {
   getRecentCommitMessages,
   createCommit,
   getBranchTicketPrefix,
+  readStagedSnapshot,
+  diffStagedSnapshots,
 } from '../git.js';
 import { buildStyleProfile } from '../style.js';
 import { buildGenerationMessages } from '../prompt.js';
@@ -32,6 +34,7 @@ import {
   finalSuccess,
   commitFailed,
   commitFailedQuiet,
+  stagedChangesMoved,
   createQuietSteps,
 } from './ui.js';
 
@@ -73,6 +76,8 @@ async function _runGenerate(
   dbg: (msg: string, pairs?: Record<string, unknown>) => void,
   startedAt: number,
 ): Promise<number | void> {
+  // Read before the diff: a change landing between the two then counts as a change.
+  const described = await readStagedSnapshot();
   const { files, hasStagedChanges } = await getStagedFilesAndDiff();
   dbg('staged files', { files: files.length, hasStagedChanges });
   if (!hasStagedChanges) {
@@ -228,6 +233,12 @@ async function _runGenerate(
     borderLine();
     abortMessage();
     return;
+  }
+  const moved = diffStagedSnapshots(described, await readStagedSnapshot());
+  if (moved.length) {
+    if (!quiet) borderLine();
+    stagedChangesMoved(moved, { quiet });
+    return 1;
   }
   const commit = await createCommit(chosen.title, chosen.body);
   if (!commit.ok) {

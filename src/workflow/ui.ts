@@ -77,6 +77,24 @@ export function commitFailedQuiet(failure: CommitFailure) {
   process.stderr.write(`✖ ${reason}\n`);
 }
 
+const MAX_LISTED_PATHS = 5;
+
+// The reason goes to stderr in both modes, so a caller reading only errors still gets it.
+export function stagedChangesMoved(paths: string[], opts: { quiet: boolean }) {
+  const listed = paths.slice(0, MAX_LISTED_PATHS).map((p) => `  ${p}`);
+  const hidden = paths.length - listed.length;
+  if (hidden > 0) listed.push(`  and ${hidden} more`);
+  process.stderr.write(
+    [
+      '✖ The staged files changed while the message was being written, so it no longer describes them:',
+      ...listed,
+      'Nothing was committed and nothing was unstaged. Check git status, then run it again.',
+      '',
+    ].join('\n'),
+  );
+  if (!opts.quiet) abortMessage();
+}
+
 // Same contract as createPhasedSpinner, without the spinner: nothing is drawn while
 // steps succeed, and a failing step still names itself on stderr.
 export function createQuietSteps() {
