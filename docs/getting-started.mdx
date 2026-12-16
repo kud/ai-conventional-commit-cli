@@ -34,6 +34,10 @@ AICC_YES=true ai-conventional-commit
 
 When stdout is not a terminal the run is quiet: one line, `✓ <sha> <subject> · <N> files +<ins> −<del>`, on success, and full errors on stderr. Pass `--verbose` (or `AICC_QUIET=0`) to keep the full output.
 
+If the staged files change while the message is being written (another program or another
+terminal sharing the checkout, for instance), nothing is committed: the run names the files,
+leaves the index alone and exits 1.
+
 Pick and save your preferred model:
 
 ```bash

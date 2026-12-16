@@ -119,6 +119,32 @@ export const getStagedFilesAndDiff = async (): Promise<{
   return { files: parsed, hasStagedChanges };
 };
 
+export type StagedSnapshot = Map<string, string>;
+
+// Every staged path with the exact modes and blobs that would be committed. Comparing two of
+// these, rather than HEAD or the whole index, still lets a commit through when somebody else
+// sharing the checkout only committed files of their own meanwhile.
+export const readStagedSnapshot = async (): Promise<StagedSnapshot> => {
+  const { stdout } = await execa('git', [
+    'diff',
+    '--cached',
+    '--raw',
+    '-z',
+    '--no-abbrev',
+    '--no-renames',
+    '--ignore-submodules=none',
+  ]);
+  const fields = stdout.split('\0');
+  const snapshot: StagedSnapshot = new Map();
+  for (let i = 0; i + 1 < fields.length; i += 2) snapshot.set(fields[i + 1], fields[i]);
+  return snapshot;
+};
+
+export const diffStagedSnapshots = (before: StagedSnapshot, after: StagedSnapshot): string[] =>
+  [...new Set([...before.keys(), ...after.keys()])].filter(
+    (path) => before.get(path) !== after.get(path),
+  );
+
 const hasCommits = async (): Promise<boolean> => {
   try {
     await execa('git', ['rev-parse', '--verify', '--quiet', 'HEAD']);
