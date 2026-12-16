@@ -24,10 +24,17 @@ Files that add noise rather than signal are excluded from the AI prompt by
 default, but are still committed normally:
 
 - Lock files — `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lockb`,
-  `Cargo.lock`, …
-- TypeScript declarations — `**/*.d.ts`
-- Build output — `dist/**`, `build/**`, `.next/**`
+  `composer.lock`, `Gemfile.lock`, `Cargo.lock`, `poetry.lock`
+- TypeScript declarations — `*.d.ts`
+- Build output — `dist`, `build`, `out`, `coverage`, `.next`, `.nuxt`, `.svelte-kit`
+- Tool caches — `.vite`, `.parcel-cache`, `.turbo`, `.cache`
 - Minified assets — `*.min.js`, `*.min.css`, `*.map`
+
+They match in any folder, the root included. The model still gets each file's name and
+its added and removed line counts.
+
+In a pattern, `*` stands for anything within a folder, `**` for any number of folders,
+and `?` for one character.
 
 Override via the `skipFilePatterns` config key; set it to `[]` to disable
 entirely.

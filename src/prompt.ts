@@ -3,18 +3,18 @@ import type { StyleProfile, CommitPlan } from './types.js';
 import type { FileDiff } from './types.js';
 import chalk from 'chalk';
 
-// Simple glob pattern matcher for file paths
-const matchesPattern = (filePath: string, pattern: string): boolean => {
-  // Convert glob pattern to regex
-  const regexPattern = pattern
-    .replace(/\*\*/g, '§DOUBLESTAR§') // Temporarily replace **
-    .replace(/\*/g, '[^/]*') // * matches anything except /
-    .replace(/§DOUBLESTAR§/g, '.*') // ** matches anything including /
-    .replace(/\./g, '\\.') // Escape dots
-    .replace(/\?/g, '.'); // ? matches single char
+const GLOB_TOKENS: Record<string, string> = {
+  '**/': '(?:.*/)?', // any folder, or none: `**/yarn.lock` also means the one at the root
+  '**': '.*',
+  '*': '[^/]*',
+  '?': '[^/]',
+};
 
-  const regex = new RegExp(`^${regexPattern}$`);
-  return regex.test(filePath);
+export const matchesPattern = (filePath: string, pattern: string): boolean => {
+  const source = pattern
+    .replace(/[.+^$()|[\]{}\\]/g, '\\$&')
+    .replace(/\*\*\/|\*\*|\*|\?/g, (token) => GLOB_TOKENS[token]);
+  return new RegExp(`^${source}$`).test(filePath);
 };
 
 const MAX_DIFF_CHARS = 80_000;
