@@ -194,12 +194,36 @@ describe('the command', () => {
     ['quiet', []],
     ['full output', ['--verbose']],
   ])(
-    'warns with file and line, never the value, and still commits (%s)',
+    'refuses a known format with file and line, never the value (%s)',
     async (_mode, flags) => {
       box.write('src/client.js', `const a = 1;\nconst t = "${TOKEN}";\n`);
       box.write('settings.ini', `password=${VALUE}\n`);
       await box.git('add', '-A');
+      const before = await box.snapshot();
       const { exitCode, stdout, stderr } = await box.run(['--yes', ...flags]);
+
+      expect(exitCode).toBe(1);
+      expect(stderr).toContain('✖ Secret refused');
+      expect(stderr).toContain('src/client.js:2 GitHub token');
+      expect(stderr).toContain('--allow-secrets');
+      expect(stdout + stderr).not.toMatch(/(Calling model|Parsing response) failed/);
+      expect(stdout + stderr).not.toContain(TOKEN);
+      expect(box.prompt()).toBeNull();
+      expect(await box.snapshot()).toEqual(before);
+    },
+    CLI_TIMEOUT_MS,
+  );
+
+  it.each([
+    ['quiet', []],
+    ['full output', ['--verbose']],
+  ])(
+    'commits with --allow-secrets, and warns instead (%s)',
+    async (_mode, flags) => {
+      box.write('src/client.js', `const a = 1;\nconst t = "${TOKEN}";\n`);
+      box.write('settings.ini', `password=${VALUE}\n`);
+      await box.git('add', '-A');
+      const { exitCode, stdout, stderr } = await box.run(['--yes', '--allow-secrets', ...flags]);
 
       expect(exitCode).toBe(0);
       expect(stderr).toContain('this commit contains a secret');
@@ -211,6 +235,44 @@ describe('the command', () => {
         expect(text).not.toContain(VALUE);
       }
       expect(await box.git('show', 'HEAD:src/client.js')).toContain(TOKEN);
+    },
+    CLI_TIMEOUT_MS,
+  );
+
+  it(
+    'lets a guess through with a warning',
+    async () => {
+      box.write('settings.ini', `password=${VALUE}\n`);
+      await box.git('add', '-A');
+      const { exitCode, stderr } = await box.run(['--yes']);
+      expect(exitCode).toBe(0);
+      expect(stderr).toContain('this commit may contain a secret');
+    },
+    CLI_TIMEOUT_MS,
+  );
+
+  it(
+    'lets a commit that removes a secret through',
+    async () => {
+      box.write('client.js', `const t = "${TOKEN}";\n`);
+      await box.commitAll('chore(client): start');
+      box.write('client.js', 'const t = read();\n');
+      await box.git('add', '-A');
+      const { exitCode, stderr } = await box.run(['--yes']);
+      expect(exitCode).toBe(0);
+      expect(stderr).toContain('Hid 1 possible secret');
+      expect(box.prompt()).not.toContain(TOKEN);
+    },
+    CLI_TIMEOUT_MS,
+  );
+
+  it(
+    'cannot be switched off from the config',
+    async () => {
+      box.write('client.js', `const t = "${TOKEN}";\n`);
+      box.write('.aiccrc.json', '{"allowSecrets": true}');
+      await box.git('add', '-A');
+      expect((await box.run(['--yes'])).exitCode).toBe(1);
     },
     CLI_TIMEOUT_MS,
   );

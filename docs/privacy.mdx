@@ -30,8 +30,13 @@ unchanged lines, and the messages sent by `reword` and `refine`.
 | Tokens with a known format: GitHub, GitLab, AWS key IDs, Slack, Anthropic, OpenAI, Stripe live, Google, npm, PyPI, SendGrid, Hugging Face           | a secret   |
 | A value assigned to a name ending in `password`, `token`, `secret`, `api_key` and the like, a password in a URL, a bearer token or a JSON Web Token | a guess    |
 
-When the commit adds one, a warning on stderr gives the file and line, never the
-value. **It is a warning only: the secret is still in the commit.**
+When the commit would add a secret, it is refused: nothing is sent, nothing is
+committed, the staged files stay as they are and the run exits 1. The message gives the
+file and line, never the value. If it is meant to be there, a fixture for instance, run
+again with `--allow-secrets`; a warning then stands in for the refusal.
+
+A guess never stops a commit. It only gives a warning on stderr. **The value is then
+still in the commit.**
 
 The check is a short list of patterns, not a secret scanner. It cannot see:
 
