@@ -27,12 +27,17 @@ const verboseOption = () =>
       'Always show the full output, even when stdout is not a terminal (env AICC_QUIET=0)',
   });
 
+const allowSecretsOption = () =>
+  Option.Boolean('--allow-secrets', false, {
+    description: 'Commit even if a private key or a token with a known format is staged',
+  });
+
 // Errors are caught here rather than left to clipanion, which prints them to stdout, as an
 // "Internal Error" with a stack trace.
 async function generateWithOutputMode(
   command: Command,
   config: AppConfig,
-  flags: { quiet: boolean; verbose: boolean },
+  flags: { quiet: boolean; verbose: boolean; allowSecrets: boolean },
 ) {
   config.quiet = resolveQuiet({
     quietFlag: flags.quiet,
@@ -41,7 +46,7 @@ async function generateWithOutputMode(
     isTTY: process.stdout.isTTY,
   });
   try {
-    return await runGenerate(config);
+    return await runGenerate(config, { allowSecrets: flags.allowSecrets });
   } catch (error: any) {
     if (error?.clipanion) {
       command.context.stderr.write(command.cli.error(error, { command }));
@@ -83,13 +88,14 @@ class RootCommand extends Command {
 
   quiet = quietOption();
   verbose = verboseOption();
+  allowSecrets = allowSecretsOption();
 
   async execute() {
     const config = await loadConfig();
     if (this.style) config.style = this.style as any;
     if (this.model) config.model = this.model;
     if (this.yes) config.yes = this.yes;
-    return generateWithOutputMode(this, config, { quiet: this.quiet, verbose: this.verbose });
+    return generateWithOutputMode(this, config, this);
   }
 }
 
@@ -125,6 +131,7 @@ class GenerateCommand extends Command {
 
   quiet = quietOption();
   verbose = verboseOption();
+  allowSecrets = allowSecretsOption();
 
   async execute() {
     const config = await loadConfig();
@@ -134,7 +141,7 @@ class GenerateCommand extends Command {
 
     if (this.model) config.model = this.model;
     if (this.yes) config.yes = this.yes;
-    return generateWithOutputMode(this, config, { quiet: this.quiet, verbose: this.verbose });
+    return generateWithOutputMode(this, config, this);
   }
 }
 

@@ -38,10 +38,18 @@ import {
   commitFailedQuiet,
   stagedChangesMoved,
   secretsHidden,
+  secretsRefused,
   createQuietSteps,
 } from './ui.js';
 
-export async function runGenerate(config: AppConfig): Promise<number | void> {
+// An option of this run and not of the config, where one forgotten line would switch the
+// refusal off for good.
+export type GenerateOptions = { allowSecrets?: boolean };
+
+export async function runGenerate(
+  config: AppConfig,
+  options: GenerateOptions = {},
+): Promise<number | void> {
   const debug = process.env.AICC_DEBUG === 'true';
   const dbg = (msg: string, pairs: Record<string, unknown> = {}) => {
     if (!debug) return;
@@ -57,7 +65,7 @@ export async function runGenerate(config: AppConfig): Promise<number | void> {
     const provider = createProvider(model);
     provider.warmup();
     try {
-      return await _runGenerate(provider, { ...config, model }, dbg, startedAt);
+      return await _runGenerate(provider, { ...config, model }, options, dbg, startedAt);
     } catch (e: any) {
       if (isTimeoutError(e) && process.stdout.isTTY) {
         const picked = await pickModelOnTimeout(model);
@@ -76,6 +84,7 @@ export async function runGenerate(config: AppConfig): Promise<number | void> {
 async function _runGenerate(
   provider: Provider,
   config: AppConfig,
+  { allowSecrets }: GenerateOptions,
   dbg: (msg: string, pairs?: Record<string, unknown>) => void,
   startedAt: number,
 ): Promise<number | void> {
@@ -154,6 +163,12 @@ async function _runGenerate(
   }
 
   const { added, hiddenElsewhere } = redactDiff(files);
+  const known = added.filter((secret) => secret.certain);
+  if (known.length && !allowSecrets) {
+    if (!quiet) borderLine();
+    secretsRefused(known, { quiet });
+    return 1;
+  }
   // Generated files are full of look-alikes, so only a known format counts there.
   const generated = (file: string) =>
     config.skipFilePatterns.some((pattern) => matchesPattern(file, pattern));

@@ -93,6 +93,26 @@ export function runFailed(error: any): number {
 
 const MAX_LISTED_SECRETS = 10;
 
+const listSecrets = (secrets: SecretFinding[]): string[] => {
+  const listed = secrets
+    .slice(0, MAX_LISTED_SECRETS)
+    .map(({ file, line, kind }) => `  ${file}:${line} ${kind}`);
+  const hidden = secrets.length - listed.length;
+  return hidden > 0 ? [...listed, `  and ${hidden} more`] : listed;
+};
+
+export function secretsRefused(secrets: SecretFinding[], opts: { quiet: boolean }) {
+  process.stderr.write(
+    [
+      '✖ Secret refused: this commit would add a secret, so nothing was sent and nothing was committed:',
+      ...listSecrets(secrets),
+      'Take it out of the staged files, or run again with --allow-secrets if it is meant to be there.',
+      '',
+    ].join('\n'),
+  );
+  if (!opts.quiet) abortMessage();
+}
+
 export function splitRefused() {
   process.stderr.write(
     [
@@ -111,12 +131,8 @@ export function secretsHidden(added: SecretFinding[], hiddenElsewhere: number) {
     const some = added.some((secret) => secret.certain);
     lines.push(
       `⚠ Secret warning: this commit ${some ? 'contains a secret' : 'may contain a secret'}. It was hidden from the model, but it is still in the commit:`,
-      ...added
-        .slice(0, MAX_LISTED_SECRETS)
-        .map(({ file, line, kind }) => `  ${file}:${line} ${kind}`),
+      ...listSecrets(added),
     );
-    if (added.length > MAX_LISTED_SECRETS)
-      lines.push(`  and ${added.length - MAX_LISTED_SECRETS} more`);
   } else if (hiddenElsewhere > 0) {
     lines.push(
       `ℹ Hid ${hiddenElsewhere} possible ${hiddenElsewhere === 1 ? 'secret' : 'secrets'} in removed or unchanged lines from the model.`,
