@@ -1,3 +1,4 @@
+import { holdsEnvContent } from './env-files.js';
 import type { DiffHunk, FileDiff } from './types.js';
 
 export const PLACEHOLDER = '[secret removed]';
@@ -167,9 +168,11 @@ export const redactDiff = (
     };
   };
 
-  const redacted = files.map((file) => ({
-    ...file,
-    hunks: file.hunks.map((hunk) => redactHunk(file.file, hunk)),
-  }));
+  const redacted = files.map((file) => {
+    const hunks = file.hunks.map((hunk) => redactHunk(file.file, hunk));
+    return holdsEnvContent(file)
+      ? { ...file, hunks: [], additions: 0, deletions: 0, nameOnly: true }
+      : { ...file, hunks };
+  });
   return { files: redacted, added, hiddenElsewhere };
 };

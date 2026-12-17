@@ -13,6 +13,7 @@ import {
 import { buildStyleProfile } from '../style.js';
 import { buildGenerationMessages, matchesPattern } from '../prompt.js';
 import { redactDiff } from '../redact.js';
+import { addedEnvFiles, isEnvFile } from '../env-files.js';
 import type { Provider } from '../model/provider.js';
 import { createProvider, extractJSON, validateModel } from '../model/provider.js';
 import { isTimeoutError, pickModelOnTimeout } from '../model/picker.js';
@@ -38,7 +39,8 @@ import {
   commitFailedQuiet,
   stagedChangesMoved,
   secretsHidden,
-  secretsRefused,
+  commitRefused,
+  envFilesAllowed,
   createQuietSteps,
 } from './ui.js';
 
@@ -162,13 +164,17 @@ async function _runGenerate(
     borderLine();
   }
 
-  const { added, hiddenElsewhere } = redactDiff(files);
+  const envFiles = addedEnvFiles(files);
+  const { added: found, hiddenElsewhere } = redactDiff(files);
+  // What an environment file holds is covered by the message about the file itself.
+  const added = found.filter((secret) => !isEnvFile(secret.file));
   const known = added.filter((secret) => secret.certain);
-  if (known.length && !allowSecrets) {
+  if ((envFiles.length || known.length) && !allowSecrets) {
     if (!quiet) borderLine();
-    secretsRefused(known, { quiet });
+    commitRefused({ envFiles, secrets: known }, { quiet });
     return 1;
   }
+  envFilesAllowed(envFiles);
   // Generated files are full of look-alikes, so only a known format counts there.
   const generated = (file: string) =>
     config.skipFilePatterns.some((pattern) => matchesPattern(file, pattern));

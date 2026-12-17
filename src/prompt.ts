@@ -32,6 +32,13 @@ const dbg = (module: string, msg: string, pairs: Record<string, unknown> = {}) =
   console.error(tag(module), chalk.white(msg), kvStr || '');
 };
 
+const describeByName = (f: FileDiff): string => {
+  const notes = ['environment file, content hidden'];
+  if (f.deleted) notes.unshift('deleted');
+  if (f.renamedFrom) notes.unshift(`renamed from ${f.renamedFrom}`);
+  return `file: ${f.file} [${notes.join(', ')}]`;
+};
+
 export const summarizeDiffForPrompt = (
   files: FileDiff[],
   privacy: AppConfig['privacy'],
@@ -46,17 +53,18 @@ export const summarizeDiffForPrompt = (
     return (skipFilePatterns ?? []).some((pattern) => matchesPattern(filePath, pattern));
   };
 
+  const describe = (render: (f: FileDiff) => string): string =>
+    files.map((f) => (f.nameOnly ? describeByName(f) : render(f))).join('\n');
+
   const buildHigh = (): string =>
-    files
-      .map((f) => {
-        const totalLines = getTotalLines(f);
-        const patternSkipped = shouldSkipFile(f.file);
-        const sizeSkipped = totalLines > maxFileLines;
-        const skipped = patternSkipped || sizeSkipped;
-        const reason = patternSkipped ? 'generated/lock file' : 'large file';
-        return `file: ${f.file} (+${f.additions} -${f.deletions}) hunks:${f.hunks.length}${skipped ? ` [${reason}, content skipped]` : ''}`;
-      })
-      .join('\n');
+    describe((f) => {
+      const totalLines = getTotalLines(f);
+      const patternSkipped = shouldSkipFile(f.file);
+      const sizeSkipped = totalLines > maxFileLines;
+      const skipped = patternSkipped || sizeSkipped;
+      const reason = patternSkipped ? 'generated/lock file' : 'large file';
+      return `file: ${f.file} (+${f.additions} -${f.deletions}) hunks:${f.hunks.length}${skipped ? ` [${reason}, content skipped]` : ''}`;
+    });
 
   if (privacy === 'high') {
     dbg('prompt', 'privacy=high', { files: files.length });
@@ -64,26 +72,23 @@ export const summarizeDiffForPrompt = (
   }
 
   const buildMedium = (): string =>
-    files
-      .map((f) => {
-        const totalLines = getTotalLines(f);
-        const patternSkipped = shouldSkipFile(f.file);
-        const sizeSkipped = totalLines > maxFileLines;
-        if (patternSkipped || sizeSkipped) {
-          const reason = patternSkipped ? 'generated/lock file' : 'large file';
-          return `file: ${f.file} (+${f.additions} -${f.deletions}) hunks:${f.hunks.length} [${reason}, content skipped]`;
-        }
-        return (
-          `file: ${f.file}\n` +
-          f.hunks
-            .map(
-              (h) =>
-                `  hunk ${h.hash} context:${h.functionContext || ''} +${h.added} -${h.removed}`,
-            )
-            .join('\n')
-        );
-      })
-      .join('\n');
+    describe((f) => {
+      const totalLines = getTotalLines(f);
+      const patternSkipped = shouldSkipFile(f.file);
+      const sizeSkipped = totalLines > maxFileLines;
+      if (patternSkipped || sizeSkipped) {
+        const reason = patternSkipped ? 'generated/lock file' : 'large file';
+        return `file: ${f.file} (+${f.additions} -${f.deletions}) hunks:${f.hunks.length} [${reason}, content skipped]`;
+      }
+      return (
+        `file: ${f.file}\n` +
+        f.hunks
+          .map(
+            (h) => `  hunk ${h.hash} context:${h.functionContext || ''} +${h.added} -${h.removed}`,
+          )
+          .join('\n')
+      );
+    });
 
   if (privacy === 'medium') {
     const result = buildMedium();
@@ -94,28 +99,26 @@ export const summarizeDiffForPrompt = (
   }
 
   const buildLow = (): string =>
-    files
-      .map((f) => {
-        const totalLines = getTotalLines(f);
-        const patternSkipped = shouldSkipFile(f.file);
-        const sizeSkipped = totalLines > maxFileLines;
-        if (patternSkipped || sizeSkipped) {
-          const reason = patternSkipped ? 'generated/lock file' : 'large file';
-          return `file: ${f.file} (+${f.additions} -${f.deletions}) hunks:${f.hunks.length} [${reason}, content skipped]`;
-        }
-        return (
-          `file: ${f.file}\n` +
-          f.hunks
-            .map(
-              (h) =>
-                `${h.header}\n${h.lines
-                  .slice(0, 40)
-                  .join('\n')}${h.lines.length > 40 ? '\n[truncated]' : ''}`,
-            )
-            .join('\n')
-        );
-      })
-      .join('\n');
+    describe((f) => {
+      const totalLines = getTotalLines(f);
+      const patternSkipped = shouldSkipFile(f.file);
+      const sizeSkipped = totalLines > maxFileLines;
+      if (patternSkipped || sizeSkipped) {
+        const reason = patternSkipped ? 'generated/lock file' : 'large file';
+        return `file: ${f.file} (+${f.additions} -${f.deletions}) hunks:${f.hunks.length} [${reason}, content skipped]`;
+      }
+      return (
+        `file: ${f.file}\n` +
+        f.hunks
+          .map(
+            (h) =>
+              `${h.header}\n${h.lines
+                .slice(0, 40)
+                .join('\n')}${h.lines.length > 40 ? '\n[truncated]' : ''}`,
+          )
+          .join('\n')
+      );
+    });
 
   const low = buildLow();
   dbg('prompt', 'privacy=low', { chars: low.length, budget: MAX_DIFF_CHARS });
