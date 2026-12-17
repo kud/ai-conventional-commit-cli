@@ -8,6 +8,12 @@ import { createOpencodeClient } from '@opencode-ai/sdk/v2';
 import Anthropic from '@anthropic-ai/sdk';
 import chalk from 'chalk';
 import { killTree, modelTimeoutMs, runModelProcess, spawnModelProcess } from './child.js';
+import {
+  generateText,
+  oneOffAccess,
+  readListeningLine,
+  type ListeningServer,
+} from './opencode-server.js';
 
 const pTag = chalk.dim('[ai-cc]') + chalk.cyan('[provider]');
 const pdbg = (msg: string, pairs: Record<string, unknown> = {}) => {
@@ -112,14 +118,15 @@ function findFreePort(): Promise<number> {
 }
 
 interface WarmContext {
-  client: ReturnType<typeof createOpencodeClient>;
-  server: { url: string };
-  sessionID: string;
+  server: ListeningServer;
+  // OpenCode 1 only: version 2 generates text without a session.
+  session?: { client: ReturnType<typeof createOpencodeClient>; id: string };
 }
 
 export class OpenCodeProvider implements Provider {
   private warmPromise: Promise<WarmContext> | null = null;
   private ac = new AbortController();
+  private readonly access = oneOffAccess();
   private readonly timeoutMs: number;
   private readonly startupTimeoutMs: number;
   private readonly debug: boolean;
@@ -181,7 +188,11 @@ export class OpenCodeProvider implements Provider {
       {
         // Away from the repository: it can read files, and the prompt is all it may see.
         cwd: isolatedDir,
-        env: { ...process.env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ mcp: {} }) },
+        env: {
+          ...process.env,
+          ...this.access.env,
+          OPENCODE_CONFIG_CONTENT: JSON.stringify({ mcp: {} }),
+        },
       },
     );
 
@@ -191,7 +202,7 @@ export class OpenCodeProvider implements Provider {
     if (originalXDG === undefined) delete process.env.XDG_CONFIG_HOME;
     else process.env.XDG_CONFIG_HOME = originalXDG;
 
-    const url = await new Promise<string>((resolve, reject) => {
+    const server = await new Promise<ListeningServer>((resolve, reject) => {
       const id = setTimeout(
         () =>
           reject(
@@ -205,15 +216,17 @@ export class OpenCodeProvider implements Provider {
       let output = '';
       proc.stdout?.on('data', (chunk: Buffer) => {
         output += chunk.toString();
-        for (const line of output.split('\n')) {
-          if (!line.startsWith('opencode server listening')) continue;
-          const match = line.match(/on\s+(https?:\/\/[^\s]+)/);
-          if (!match) {
-            reject(new Error(`Failed to parse server url: ${line}`));
-            return;
+        // The last piece may be half a line, and so half an address.
+        for (const line of output.split('\n').slice(0, -1)) {
+          try {
+            const listening = readListeningLine(line, port);
+            if (!listening) continue;
+            clearTimeout(id);
+            resolve(listening);
+          } catch (error) {
+            clearTimeout(id);
+            reject(error);
           }
-          clearTimeout(id);
-          resolve(match[1]);
           return;
         }
       });
@@ -235,7 +248,10 @@ export class OpenCodeProvider implements Provider {
       });
     });
 
-    const client = createOpencodeClient({ baseUrl: url });
+    if (this.debug) pdbg('server ready', { url: server.url, api: server.api });
+    if (server.api === 2) return { server };
+
+    const client = createOpencodeClient({ baseUrl: server.url, headers: this.access.headers });
 
     if (this.debug) {
       const mcpStatusResult = await client.mcp.status();
@@ -251,11 +267,7 @@ export class OpenCodeProvider implements Provider {
 
     if (this.debug) pdbg('session created', { id: sessionResult.data.id });
 
-    return {
-      client,
-      server: { url },
-      sessionID: sessionResult.data.id,
-    };
+    return { server, session: { client, id: sessionResult.data.id } };
   }
 
   async chat(messages: ChatMessage[], _opts?: { maxTokens?: number; temperature?: number }) {
@@ -292,8 +304,19 @@ export class OpenCodeProvider implements Provider {
         pdbg('sending prompt', { model: this.model, promptChars: fullPrompt.length });
       }
 
-      const result = await ctx.client.session.prompt({
-        sessionID: ctx.sessionID,
+      if (!ctx.session) {
+        return await generateText({
+          url: ctx.server.url,
+          headers: this.access.headers,
+          providerID,
+          modelID,
+          prompt: fullPrompt,
+          signal: this.ac.signal,
+        });
+      }
+
+      const result = await ctx.session.client.session.prompt({
+        sessionID: ctx.session.id,
         model: { providerID, modelID },
         format: {
           type: 'json_schema',
