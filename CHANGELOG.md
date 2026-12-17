@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 
 ---
 
+## 6.0.1 — 2026-12-17
+
+### Fixes
+
+- OpenCode models work again with OpenCode 2, where every commit failed after 30 seconds. OpenCode 1 still works. With version 2 the model is only asked for text and gets no tools. That request is one OpenCode marks as experimental, so a later version may change it. ([4c47a55](https://github.com/kud/ai-conventional-commit-cli/commit/4c47a557dff639836ce2d60d8026e505b2a8e636))
+- If OpenCode starts but is a version this tool cannot talk to, the run now stops at once and says so. ([4c47a55](https://github.com/kud/ai-conventional-commit-cli/commit/4c47a557dff639836ce2d60d8026e505b2a8e636))
+
+---
+
 ## 6.0.0 — 2026-12-17
 
 ### Breaking Changes
