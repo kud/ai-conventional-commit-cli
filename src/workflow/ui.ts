@@ -101,16 +101,47 @@ const listSecrets = (secrets: SecretFinding[]): string[] => {
   return hidden > 0 ? [...listed, `  and ${hidden} more`] : listed;
 };
 
-export function secretsRefused(secrets: SecretFinding[], opts: { quiet: boolean }) {
-  process.stderr.write(
-    [
+// `:/` counts from the top of the repository, so the command works from any folder in it.
+const unstageCommand = (files: string[]): string => {
+  const paths = files.map((file) =>
+    /^[\w./-]+$/.test(file) ? `:/${file}` : `':/${file.replaceAll("'", "'\\''")}'`,
+  );
+  return `git reset -- ${paths.join(' ')}`;
+};
+
+export function commitRefused(
+  { envFiles, secrets }: { envFiles: string[]; secrets: SecretFinding[] },
+  opts: { quiet: boolean },
+) {
+  const lines: string[] = [];
+  if (envFiles.length) {
+    lines.push(
+      `✖ Environment ${envFiles.length === 1 ? 'file' : 'files'} refused: they usually hold secrets, so nothing was sent and nothing was committed:`,
+      ...envFiles.map((file) => `  ${file}`),
+      `To unstage: ${unstageCommand(envFiles)}`,
+      'An example without real values can be committed as .env.example. To commit it as it is, run again with --allow-secrets.',
+    );
+  }
+  if (secrets.length) {
+    lines.push(
       '✖ Secret refused: this commit would add a secret, so nothing was sent and nothing was committed:',
       ...listSecrets(secrets),
       'Take it out of the staged files, or run again with --allow-secrets if it is meant to be there.',
+    );
+  }
+  process.stderr.write(lines.join('\n') + '\n');
+  if (!opts.quiet) abortMessage();
+}
+
+export function envFilesAllowed(files: string[]) {
+  if (!files.length) return;
+  process.stderr.write(
+    [
+      `⚠ Secret warning: this commit contains ${files.length === 1 ? 'an environment file' : 'environment files'}. The model was only given the name, but the content is in the commit:`,
+      ...files.map((file) => `  ${file}`),
       '',
     ].join('\n'),
   );
-  if (!opts.quiet) abortMessage();
 }
 
 export function splitRefused() {

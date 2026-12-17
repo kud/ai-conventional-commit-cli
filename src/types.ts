@@ -17,6 +17,8 @@ export interface FileDiff {
   deletions: number;
   languageGuess?: string;
   deleted?: boolean; // true if the file is deleted in this diff
+  renamedFrom?: string;
+  nameOnly?: boolean; // the model may know that it changed, but nothing of what is in it
 }
 
 export interface StyleProfile {

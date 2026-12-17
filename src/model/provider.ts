@@ -179,6 +179,8 @@ export class OpenCodeProvider implements Provider {
       'opencode',
       ['serve', `--hostname=127.0.0.1`, `--port=${port}`],
       {
+        // Away from the repository: it can read files, and the prompt is all it may see.
+        cwd: isolatedDir,
         env: { ...process.env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ mcp: {} }) },
       },
     );
@@ -530,7 +532,8 @@ export class CodexCliProvider implements Provider {
 
     try {
       // stdout is the agent's live trace, ignored in favour of --output-last-message.
-      const { code, stderr } = await runModelProcess('codex', args, { input: prompt });
+      // From its own empty folder: it can read files, and the prompt is all it may see.
+      const { code, stderr } = await runModelProcess('codex', args, { cwd: dir, input: prompt });
       if (code !== 0) throw new Error(`codex cli exited with code ${code}: ${stderr}`);
 
       let result: string;

@@ -97,6 +97,8 @@ export const parseDiffFromRaw = (raw: string): FileDiff[] => {
 
     if (line.startsWith('rename to ')) {
       currentFile.file = unquotePath(line.slice('rename to '.length));
+    } else if (line.startsWith('rename from ')) {
+      currentFile.renamedFrom = unquotePath(line.slice('rename from '.length));
     } else if (line.startsWith('deleted file mode ')) {
       currentFile.deleted = true;
     } else if (line.startsWith('\\')) {

@@ -29,7 +29,8 @@ const verboseOption = () =>
 
 const allowSecretsOption = () =>
   Option.Boolean('--allow-secrets', false, {
-    description: 'Commit even if a private key or a token with a known format is staged',
+    description:
+      'Commit even if an environment file, a private key or a token with a known format is staged',
   });
 
 // Errors are caught here rather than left to clipanion, which prints them to stdout, as an
