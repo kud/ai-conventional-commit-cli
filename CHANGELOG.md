@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 
 ---
 
+## 5.0.0 — 2026-12-17
+
+### Breaking Changes
+
+- A commit that adds a private key or a token with a known format is now refused. Nothing is sent to the model, nothing is committed, the staged files stay as they are, and the run exits 1 with the file and line, never the value. To commit it anyway, run again with `--allow-secrets`. Guesses such as `password=` still only give a warning. ([edc0442](https://github.com/kud/ai-conventional-commit-cli/commit/edc0442995bf440d3ec2257ab780f85e476a7c27))
+- `split` is switched off, because it could commit changes you had not staged, leave files out, and put them under the wrong message. It now says so, changes nothing and exits 1, and no option turns it back on. Stage each group of changes with `git add` or `git add -p` and commit it on its own. ([e531836](https://github.com/kud/ai-conventional-commit-cli/commit/e53183600d9da99711f26344f1e57c2d48e82eda))
+
+---
+
 ## 4.5.0 — 2026-12-16
 
 ### Highlights
