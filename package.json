@@ -1,6 +1,6 @@
 {
   "name": "@kud/ai-conventional-commit-cli",
-  "version": "6.0.0",
+  "version": "6.0.1",
   "type": "module",
   "description": "Opinionated, style-aware AI assistant for crafting git commits (opencode-based, provider-agnostic).",
   "bin": {
