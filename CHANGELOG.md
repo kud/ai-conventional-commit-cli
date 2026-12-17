@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 
 ---
 
+## 6.0.0 — 2026-12-17
+
+### Breaking Changes
+
+- A commit that adds or changes a `.env` file is now refused, whatever is in it. This covers `.env` and `.env.<anything>`, in any folder. Nothing is sent to the model, nothing is committed, and the message gives the file name and the command to unstage it. To commit it anyway, run again with `--allow-secrets`: the model is then only given the file's name. Examples such as `.env.example` are still accepted, and so is deleting a `.env` file. ([0f8a3d4](https://github.com/kud/ai-conventional-commit-cli/commit/0f8a3d42df4531e8ee9e84d72cbf6fe8d453f099))
+- `codex/*` and OpenCode models now run outside your repository, so they cannot open its files by themselves. A Codex or OpenCode config kept inside the repository is no longer read. ([0f8a3d4](https://github.com/kud/ai-conventional-commit-cli/commit/0f8a3d42df4531e8ee9e84d72cbf6fe8d453f099))
+
+---
+
 ## 5.0.0 — 2026-12-17
 
 ### Breaking Changes
