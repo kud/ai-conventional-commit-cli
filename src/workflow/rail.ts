@@ -21,6 +21,7 @@ const NOTE_INDENT = 14;
 let rail: Timeline | undefined;
 let width: () => number = () => Infinity;
 let section: string[] = [];
+let keyboard: NodeJS.ReadStream | undefined;
 
 export const isRailOpen = () => rail !== undefined;
 
@@ -36,6 +37,7 @@ export const openRail = (
   if (still) theme.policy = { ...theme.policy, motion: false };
   width = () => (stdout.columns || 80) - NOTE_INDENT;
   section = [];
+  keyboard = stdin;
   rail = createTimeline({ title, steps, theme, stdin, stdout });
 };
 
@@ -63,6 +65,9 @@ export const closeRail = async (state: TimelineEndState, text: string) => {
   const closing = rail;
   rail = undefined;
   await closing?.end(state, text);
+  // Drawing leaves the keyboard unable to keep the process alive, so a prompt opened after the
+  // rail, such as the model picker, would end at once with nobody having answered.
+  if (closing) keyboard?.ref?.();
 };
 
 export const isInterrupted = (error: unknown) => error instanceof TimelineInterruptedError;
