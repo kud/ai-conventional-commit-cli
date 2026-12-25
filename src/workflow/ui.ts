@@ -1,33 +1,65 @@
 import chalk from 'chalk';
 import type { CommitFailure } from '../git.js';
 import type { SecretFinding } from '../redact.js';
+import {
+  canDrawRail,
+  closeRail,
+  flushRail,
+  isInterrupted,
+  isRailOpen,
+  openRail,
+  railLine,
+  railSection,
+  railStep,
+} from './rail.js';
 
 export function printHeader(model?: string) {
   const title = chalk.bold.hex('#9a4dff')('ai-conventional-commit');
   console.log('\n┌ ' + title + (model ? chalk.dim(` (using ${model})`) : ''));
 }
 
+// In a terminal a run is drawn as a timeline. Everywhere else the lines below stay as they are.
+export function startOutput(model?: string, steps?: string[]) {
+  if (canDrawRail()) {
+    openRail({ title: `ai-conventional-commit${model ? ` (using ${model})` : ''}`, steps });
+  } else if (process.stdout.isTTY) {
+    printHeader(model);
+    borderLine();
+  }
+}
+
 export function borderLine(content?: string) {
-  if (!content) console.log('│');
+  if (isRailOpen()) railLine(content);
+  else if (!content) console.log('│');
   else console.log('│ ' + content);
 }
 
 export function sectionTitle(label: string) {
-  console.log('⊙ ' + chalk.bold(label));
+  if (isRailOpen()) railSection(label);
+  else console.log('⊙ ' + chalk.bold(label));
 }
 
-export function abortMessage() {
+// `stopped` when something went wrong, `skipped` when the answer was no.
+export async function abortMessage(state: 'stopped' | 'skipped' = 'skipped') {
+  if (isRailOpen()) return closeRail(state, 'No commit created.');
   console.log('└ 🙅‍♀️ No commit created.');
   console.log();
 }
 
+const commitFailureReason = (failure: CommitFailure) =>
+  failure.rejectedByHook
+    ? 'A git hook refused the commit. Nothing was committed.'
+    : `git commit failed (exit ${failure.exitCode}). Nothing was committed.`;
+
 export function commitFailureOutput(failure: CommitFailure) {
   // Hooks format and colour their own output, so it goes out untouched rather than
   // re-wrapped in a border that would mangle it.
+  flushRail();
   if (failure.output) process.stderr.write(failure.output + '\n');
 }
 
-export function commitFailureMessage(failure: CommitFailure) {
+export async function commitFailureMessage(failure: CommitFailure) {
+  if (isRailOpen()) return closeRail('stopped', commitFailureReason(failure));
   if (failure.rejectedByHook) {
     console.log('└ 🙅‍♀️ A git hook refused the commit. Nothing was committed.');
   } else {
@@ -36,24 +68,22 @@ export function commitFailureMessage(failure: CommitFailure) {
   console.log();
 }
 
-export function commitFailed(failure: CommitFailure) {
+export async function commitFailed(failure: CommitFailure) {
   commitFailureOutput(failure);
-  commitFailureMessage(failure);
+  await commitFailureMessage(failure);
 }
 
 // Quiet mode keeps stdout for the success line alone, so the whole failure goes to stderr.
 export function commitFailedQuiet(failure: CommitFailure) {
   commitFailureOutput(failure);
-  const reason = failure.rejectedByHook
-    ? 'A git hook refused the commit. Nothing was committed.'
-    : `git commit failed (exit ${failure.exitCode}). Nothing was committed.`;
-  process.stderr.write(`✖ ${reason}\n`);
+  process.stderr.write(`✖ ${commitFailureReason(failure)}\n`);
 }
 
 const MAX_LISTED_PATHS = 5;
 
 // The reason goes to stderr in both modes, so a caller reading only errors still gets it.
-export function stagedChangesMoved(paths: string[], opts: { quiet: boolean }) {
+export async function stagedChangesMoved(paths: string[], opts: { quiet: boolean }) {
+  flushRail();
   const listed = paths.slice(0, MAX_LISTED_PATHS).map((p) => `  ${p}`);
   const hidden = paths.length - listed.length;
   if (hidden > 0) listed.push(`  and ${hidden} more`);
@@ -65,7 +95,7 @@ export function stagedChangesMoved(paths: string[], opts: { quiet: boolean }) {
       '',
     ].join('\n'),
   );
-  if (!opts.quiet) abortMessage();
+  if (!opts.quiet) await abortMessage('stopped');
 }
 
 const alreadyShown = new WeakSet<object>();
@@ -77,6 +107,10 @@ const markShown = (error: unknown) => {
 // Turns whatever ended the run into one readable message and an exit code. A stack trace only
 // helps whoever works on this tool, so it waits for AICC_DEBUG.
 export function runFailed(error: any): number {
+  if (isInterrupted(error)) {
+    process.stderr.write('✖ Cancelled.\n');
+    return 130;
+  }
   if (error?.name === 'ExitPromptError') {
     const interrupted = /SIGINT/.test(error.message);
     process.stderr.write(
@@ -90,6 +124,20 @@ export function runFailed(error: any): number {
   if (process.env.AICC_DEBUG === 'true' && error?.stack) process.stderr.write(error.stack + '\n');
   return 1;
 }
+
+// For the commands whose errors nobody else turns into an exit code: Ctrl-C ends them with 130.
+export const cancellable = async (run: () => Promise<number | void>): Promise<number | void> => {
+  try {
+    return await run();
+  } catch (error) {
+    await closeRailOnError(error);
+    if (isInterrupted(error)) return runFailed(error);
+    throw error;
+  }
+};
+
+export const closeRailOnError = (error: unknown) =>
+  closeRail('stopped', isInterrupted(error) ? 'No commit created.' : 'Stopped by an error.');
 
 const MAX_LISTED_SECRETS = 10;
 
@@ -109,10 +157,11 @@ const unstageCommand = (files: string[]): string => {
   return `git reset -- ${paths.join(' ')}`;
 };
 
-export function commitRefused(
+export async function commitRefused(
   { envFiles, secrets }: { envFiles: string[]; secrets: SecretFinding[] },
   opts: { quiet: boolean },
 ) {
+  flushRail();
   const lines: string[] = [];
   if (envFiles.length) {
     lines.push(
@@ -130,11 +179,12 @@ export function commitRefused(
     );
   }
   process.stderr.write(lines.join('\n') + '\n');
-  if (!opts.quiet) abortMessage();
+  if (!opts.quiet) await abortMessage('stopped');
 }
 
 export function envFilesAllowed(files: string[]) {
   if (!files.length) return;
+  flushRail();
   process.stderr.write(
     [
       `⚠ Secret warning: this commit contains ${files.length === 1 ? 'an environment file' : 'environment files'}. The model was only given the name, but the content is in the commit:`,
@@ -169,10 +219,12 @@ export function secretsHidden(added: SecretFinding[], hiddenElsewhere: number) {
       `ℹ Hid ${hiddenElsewhere} possible ${hiddenElsewhere === 1 ? 'secret' : 'secrets'} in removed or unchanged lines from the model.`,
     );
   }
-  if (lines.length) process.stderr.write(lines.join('\n') + '\n');
+  if (!lines.length) return;
+  flushRail();
+  process.stderr.write(lines.join('\n') + '\n');
 }
 
-// Same contract as createPhasedSpinner, without the spinner: nothing is drawn while
+// Same contract as createSteps, without the steps: nothing is drawn while
 // steps succeed, and a failing step still names itself on stderr.
 export function createQuietSteps() {
   return {
@@ -185,96 +237,39 @@ export function createQuietSteps() {
         throw e;
       }
     },
-    phase(_l: string) {},
-    stop() {},
   };
 }
 
-export function finalSuccess(opts: { count: number; startedAt: number }) {
+export async function finalSuccess(opts: { count: number; startedAt: number }) {
   const elapsedMs = Date.now() - opts.startedAt;
   const seconds = elapsedMs / 1000;
   const dur = seconds >= 0.1 ? seconds.toFixed(1) + 's' : elapsedMs + 'ms';
   const plural = opts.count !== 1;
+  if (isRailOpen())
+    return closeRail('done', `${opts.count} ${plural ? 'commits' : 'commit'} created in ${dur}.`);
   if (plural) console.log(`└ ✨ ${opts.count} commits created in ${dur}.`);
   else console.log(`└ ✨ commit created in ${dur}.`);
   console.log();
 }
 
-export function createPhasedSpinner(oraLib: any) {
-  const useAnim =
-    process.stdout.isTTY && !process.env.AICC_NO_ANIMATION && !process.env.AICC_NO_SPINNER_ANIM;
-  const palette = [
-    '#3a0d6d',
-    '#5a1ea3',
-    '#7a32d6',
-    '#9a4dff',
-    '#b267ff',
-    '#c37dff',
-    '#b267ff',
-    '#9a4dff',
-    '#7a32d6',
-    '#5a1ea3',
-  ];
-  let label = 'Starting';
-  let i = 0;
-  const forceSpinner = Boolean(process.env.AICC_FORCE_SPINNER);
-  const spinner = oraLib({
-    text: chalk.bold(label),
-    spinner: 'dots',
-    // Otherwise ora puts the terminal in raw mode and Ctrl-C never becomes a signal.
-    discardStdin: false,
-    ...(forceSpinner ? { isEnabled: true } : {}),
-  }).start();
-  let interval: any = null;
+type Step = { trace?: boolean; failedAs?: string };
 
-  function frame() {
-    if (!useAnim) return;
-    spinner.text = chalk.bold.hex(palette[i])(label);
-    i = (i + 1) % palette.length;
-  }
-
-  if (useAnim) {
-    frame();
-    interval = setInterval(frame, 80);
-  }
-
-  function setLabel(next: string) {
-    label = next;
-    if (useAnim) {
-      i = 0; // restart cycle for new label
-      frame();
-    } else {
-      spinner.text = chalk.bold(label);
-    }
-  }
-
-  function stopAnim() {
-    if (interval) {
-      clearInterval(interval);
-      interval = null;
-    }
-  }
-
+// On the rail only a traced step leaves a line: the others take no time. Without a rail, one
+// line says that the work has started, and a failure names its step on stderr.
+export function createSteps() {
+  if (!isRailOpen()) process.stderr.write('- Starting\n');
   return {
-    spinner,
-    async step<T>(l: string, fn: () => Promise<T>): Promise<T> {
-      setLabel(l);
+    async step<T>(l: string, fn: () => Promise<T>, { trace = false, failedAs = l }: Step = {}) {
+      const drawn = isRailOpen();
       try {
-        return await fn();
+        return await railStep(l, fn, { trace });
       } catch (e: any) {
-        stopAnim();
-        const msg = `${l} failed: ${e?.message || e}`.replace(/^\s+/, '');
-        spinner.fail(msg);
+        // The rail is on stdout, and whoever reads stderr apart still has to learn of a failure.
+        if (!isInterrupted(e) && !(drawn && process.stderr.isTTY))
+          process.stderr.write(`${chalk.red('✖')} ${failedAs} failed: ${e?.message || e}\n`);
         markShown(e);
         throw e;
       }
-    },
-    phase(l: string) {
-      setLabel(l);
-    },
-    stop() {
-      stopAnim();
-      spinner.stop();
     },
   };
 }

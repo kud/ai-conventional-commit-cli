@@ -1,5 +1,4 @@
 import chalk from 'chalk';
-import ora from 'ora';
 import type { AppConfig } from '../config.js';
 import { getCacheDir } from '../config.js';
 import {
@@ -29,7 +28,7 @@ import {
   borderLine,
   sectionTitle,
   abortMessage,
-  createPhasedSpinner,
+  createSteps,
   renderCommitBlock,
   finalSuccess,
   commitFailureOutput,
@@ -119,8 +118,8 @@ async function _runSplit(
     borderLine();
   })();
 
-  const phased = createPhasedSpinner(ora);
-  const runStep = <T>(label: string, fn: () => Promise<T>) => phased.step(label, fn);
+  const phased = createSteps();
+  const runStep = phased.step;
 
   clusterHunks(files);
   const [style, plugins] = await runStep('Profiling style', async () =>
@@ -142,8 +141,6 @@ async function _runSplit(
 
   // Suggested commits step (plural aware)
   const plural = candidates.length !== 1;
-  phased.phase(plural ? 'Suggested commits' : 'Suggested commit');
-  phased.stop();
   sectionTitle(plural ? 'Suggested commits' : 'Suggested commit');
   // extra spacer line after section title per user request
   borderLine();
@@ -200,7 +197,7 @@ async function _runSplit(
 
   if (!ok) {
     borderLine();
-    abortMessage();
+    await abortMessage();
     return;
   }
 
@@ -258,8 +255,8 @@ async function _runSplit(
   }
   // After loop, ensure no leftover unstaged changes (stage and append to last commit?) – choose to leave them unstaged so user can run again.
   borderLine();
-  if (lastFailure) commitFailureMessage(lastFailure);
-  if (success) finalSuccess({ count: success, startedAt });
+  if (lastFailure) await commitFailureMessage(lastFailure);
+  if (success) await finalSuccess({ count: success, startedAt });
 
   saveSession({ plan, chosen: candidates, mode: 'split' });
   if (lastFailure) return lastFailure.exitCode;
