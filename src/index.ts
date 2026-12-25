@@ -409,8 +409,8 @@ class RewordCommand extends Command {
     let target = this.hash;
     if (!target) {
       try {
-        const { simpleGit } = await import('simple-git');
-        const git = simpleGit();
+        const { openGit } = await import('./git.js');
+        const git = openGit();
         const log = await git.log({ maxCount: 20 });
         if (!log.all.length) {
           this.context.stderr.write('No commits available to select.\n');
