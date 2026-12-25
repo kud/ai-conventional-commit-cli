@@ -15,11 +15,10 @@ import {
   commitFailed,
 } from './ui.js';
 import { confirmYes } from './confirm.js';
-import { amendCommit } from '../git.js';
-import { simpleGit } from 'simple-git';
+import { amendCommit, openGit } from '../git.js';
 import type { CommitPlan } from '../types.js';
 
-const git = simpleGit();
+const git = openGit();
 
 async function getCommitMessage(
   hash: string,

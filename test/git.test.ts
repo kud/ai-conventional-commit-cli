@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { parseDiffFromRaw, getBranchTicketPrefix } from '../src/git.js';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { getBranchTicketPrefix, openGit, parseDiffFromRaw } from '../src/git.js';
 import { simpleGit } from 'simple-git';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -44,6 +44,19 @@ describe('parseDiffFromRaw', () => {
     expect(f.hunks.length).toBe(0);
     expect(f.additions).toBe(0);
     expect(f.deletions).toBe(0);
+  });
+});
+
+describe('openGit', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('works in the index GIT_INDEX_FILE names', async () => {
+    const index = join(tmpdir(), 'other-index');
+    vi.stubEnv('GIT_INDEX_FILE', index);
+    const used = await openGit().raw(['rev-parse', '--git-path', 'index']);
+    expect(used.trim()).toBe(index);
   });
 });
 

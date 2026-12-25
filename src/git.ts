@@ -3,7 +3,15 @@ import { execa } from 'execa';
 import crypto from 'node:crypto';
 import type { FileDiff } from './types.js';
 
-const git = simpleGit();
+// simple-git hides most GIT_ variables from git by default. Without GIT_INDEX_FILE or GIT_DIR it
+// would stage and reset in a different index from the one the execa calls below read.
+export const openGit = (cwd?: string) =>
+  simpleGit({
+    baseDir: cwd,
+    allowEnvironment: Object.keys(process.env).filter((name) => name.startsWith('GIT_')),
+  });
+
+const git = openGit();
 
 // The parser below reads this exact format, so anything a git config could change about it
 // (prefixes, quoting, an external diff tool, a limit to the current folder) is set here.
@@ -255,7 +263,7 @@ const BRANCH_TICKET_RE = /^((?:[A-Z][A-Z0-9]+-\d+)(?:\/(?:[A-Z][A-Z0-9]+-\d+))*)
 
 export const getBranchTicketPrefix = async (cwd?: string): Promise<string | null> => {
   try {
-    const g = cwd ? simpleGit(cwd) : git;
+    const g = cwd ? openGit(cwd) : git;
     const branch = (await g.revparse(['--abbrev-ref', 'HEAD'])).trim();
     const match = branch.match(BRANCH_TICKET_RE);
     if (match) {
