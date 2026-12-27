@@ -1,5 +1,4 @@
 import chalk from 'chalk';
-import ora from 'ora';
 import type { AppConfig } from '../config.js';
 import { getCacheDir } from '../config.js';
 import {
@@ -20,19 +19,19 @@ import { isTimeoutError, pickModelOnTimeout } from '../model/picker.js';
 import { loadPlugins, applyTransforms, runValidations } from '../plugins.js';
 import { checkCandidate, splitTicketPrefix } from '../guardrails.js';
 import { formatCommitTitle } from '../title-format.js';
-import { discardTypeAhead } from './type-ahead.js';
+import { askYesNo } from './confirm.js';
+import { railStep, roomForText } from './rail.js';
 import { truncateMiddle } from './util.js';
 import { formatQuietLine, readHeadSummary } from './quiet.js';
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { select } from '@inquirer/prompts';
 
 import {
-  printHeader,
+  startOutput,
   borderLine,
   sectionTitle,
   abortMessage,
-  createPhasedSpinner,
+  createSteps,
   renderCommitBlock,
   finalSuccess,
   commitFailed,
@@ -42,6 +41,7 @@ import {
   commitRefused,
   envFilesAllowed,
   createQuietSteps,
+  closeRailOnError,
 } from './ui.js';
 
 // An option of this run and not of the config, where one forgotten line would switch the
@@ -69,6 +69,7 @@ export async function runGenerate(
     try {
       return await _runGenerate(provider, { ...config, model }, options, dbg, startedAt);
     } catch (e: any) {
+      await closeRailOnError(e);
       if (isTimeoutError(e) && process.stdout.isTTY) {
         const picked = await pickModelOnTimeout(model);
         if (picked != null) {
@@ -107,17 +108,18 @@ async function _runGenerate(
   // Quiet still shows the suggestion when it is about to ask for confirmation.
   const showSuggestion = !quiet || !config.yes;
 
-  if (process.stdout.isTTY && !quiet) {
-    printHeader(config.model);
-    borderLine(); // blank spacer with left border
+  if (!quiet) {
+    startOutput(config.model, ['Calling model']);
+    renderDiffStat();
   }
-
-  if (!quiet) renderDiffStat();
   function renderDiffStat() {
     sectionTitle('Files');
-    const BAR_WIDTH = 32;
+    const COUNTS_WIDTH = 16;
+    const MIN_BAR_WIDTH = 8;
+    const room = Math.max(roomForText() - COUNTS_WIDTH, 2 * MIN_BAR_WIDTH);
     const nameLens = files.map((f) => f.file.length);
-    const maxName = Math.min(Math.max(...nameLens, 0), 50);
+    const maxName = Math.min(Math.max(...nameLens, 0), 50, room - MIN_BAR_WIDTH);
+    const BAR_WIDTH = Math.min(32, room - maxName);
     const deltas = files.map((f) => (f.additions || 0) + (f.deletions || 0));
     const maxDelta = Math.max(...deltas, 1);
 
@@ -171,7 +173,7 @@ async function _runGenerate(
   const known = added.filter((secret) => secret.certain);
   if ((envFiles.length || known.length) && !allowSecrets) {
     if (!quiet) borderLine();
-    commitRefused({ envFiles, secrets: known }, { quiet });
+    await commitRefused({ envFiles, secrets: known }, { quiet });
     return 1;
   }
   envFilesAllowed(envFiles);
@@ -183,8 +185,8 @@ async function _runGenerate(
     hiddenElsewhere,
   );
 
-  const phased = quiet ? createQuietSteps() : createPhasedSpinner(ora);
-  const runStep = <T>(label: string, fn: () => Promise<T>) => phased.step(label, fn);
+  const phased = quiet ? createQuietSteps() : createSteps();
+  const runStep = phased.step;
 
   const [style, plugins] = await runStep('Profiling style', async () => {
     const t = Date.now();
@@ -201,21 +203,22 @@ async function _runGenerate(
     dbg('prompt built', { ms: Date.now() - t });
     return result;
   });
-  const raw = await runStep('Calling model', async () => {
-    const t = Date.now();
-    dbg('model call start', { model: config.model });
-    const result = await provider.chat(messages, { maxTokens: config.maxTokens });
-    dbg('model call done', { ms: Date.now() - t, responseChars: result.length });
-    return result;
-  });
+  const raw = await runStep(
+    'Calling model',
+    async () => {
+      const t = Date.now();
+      dbg('model call start', { model: config.model });
+      const result = await provider.chat(messages, { maxTokens: config.maxTokens });
+      dbg('model call done', { ms: Date.now() - t, responseChars: result.length });
+      return result;
+    },
+    { trace: true },
+  );
   const plan = await runStep('Parsing response', async () => extractJSON(raw));
   let candidates = await runStep('Analyzing changes', async () =>
     applyTransforms(plan.commits, plugins, { cwd: process.cwd(), env: process.env }),
   );
 
-  // Suggested commit step
-  phased.phase('Suggested commit');
-  phased.stop();
   if (showSuggestion) sectionTitle('Suggested commit');
 
   candidates = candidates.map((c) => ({
@@ -256,31 +259,35 @@ async function _runGenerate(
     process.stderr.write(['Validation issues:', ...errors.map((e) => '• ' + e)].join('\n') + '\n');
   } else if (errors.length) {
     borderLine();
-    console.log('⊙ ' + chalk.bold('Checks'));
+    sectionTitle('Checks');
     const errorLines = ['Validation issues:', ...errors.map((e) => chalk.red('• ' + e))];
     errorLines.forEach((l) => borderLine(l));
   }
   if (showSuggestion) borderLine();
-  const yn = config.yes || (await selectYesNo());
+  const yn = config.yes || (await askYesNo('Use the commit?'));
   if (!yn) {
     borderLine();
-    abortMessage();
+    await abortMessage();
     return;
   }
   const moved = diffStagedSnapshots(described, await readStagedSnapshot());
   if (moved.length) {
     if (!quiet) borderLine();
-    stagedChangesMoved(moved, { quiet });
+    await stagedChangesMoved(moved, { quiet });
     return 1;
   }
-  const commit = await createCommit(chosen.title, chosen.body);
+  const commit = await railStep('Committing', () => createCommit(chosen.title, chosen.body), {
+    trace: false,
+    terminal: true,
+    failure: 'Interrupted while committing. git log says whether it went through.',
+  });
   if (!commit.ok) {
     if (quiet) {
       commitFailedQuiet(commit.failure);
       return commit.failure.exitCode;
     }
     borderLine();
-    commitFailed(commit.failure);
+    await commitFailed(commit.failure);
     return commit.failure.exitCode;
   }
   saveSession({ plan, chosen, mode: 'single' });
@@ -289,24 +296,11 @@ async function _runGenerate(
     return;
   }
   borderLine();
-  finalSuccess({ count: 1, startedAt });
+  await finalSuccess({ count: 1, startedAt });
 }
 
 function saveSession(data: any) {
   const dir = getCacheDir();
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'last-session.json'), JSON.stringify(data, null, 2));
-}
-
-async function selectYesNo(): Promise<boolean> {
-  await discardTypeAhead();
-  const choice = await select({
-    message: 'Use the commit?',
-    choices: [
-      { name: 'Yes', value: true },
-      { name: 'No', value: false },
-    ],
-    default: true,
-  });
-  return choice;
 }

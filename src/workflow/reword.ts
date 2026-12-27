@@ -1,22 +1,22 @@
 import chalk from 'chalk';
-import ora from 'ora';
 import type { AppConfig } from '../config.js';
 import { createProvider, extractJSON } from '../model/provider.js';
 import { formatCommitTitle } from '../title-format.js';
 import { buildRefineMessages } from '../prompt.js';
 import {
-  printHeader,
+  startOutput,
   borderLine,
   sectionTitle,
   renderCommitBlock,
   abortMessage,
   finalSuccess,
-  createPhasedSpinner,
+  createSteps,
   commitFailed,
 } from './ui.js';
 import { confirmYes } from './confirm.js';
 import { amendCommit, openGit } from '../git.js';
 import type { CommitPlan } from '../types.js';
+import { closeRail, isInterrupted, isRailOpen, railStep } from './rail.js';
 
 const git = openGit();
 
@@ -60,10 +60,7 @@ export async function runReword(config: AppConfig, hash: string): Promise<number
     return;
   }
 
-  if (process.stdout.isTTY) {
-    printHeader(config.model);
-    borderLine();
-  }
+  startOutput(config.model, ['Calling model']);
 
   sectionTitle('Original commit');
   borderLine(chalk.yellow(commit.title));
@@ -88,30 +85,33 @@ export async function runReword(config: AppConfig, hash: string): Promise<number
   };
 
   const provider = createProvider(config.model);
-  const phased = createPhasedSpinner(ora);
+  const phased = createSteps();
   let refined: CommitPlan | null;
   try {
-    phased.phase('Preparing prompt');
     const messages = buildRefineMessages({
       originalPlan: syntheticPlan,
       index: 0,
       instructions,
       config,
     });
-    phased.phase('Calling model');
-    const raw = await provider.chat(messages, { maxTokens: config.maxTokens });
-    phased.phase('Parsing response');
-    refined = await extractJSON(raw);
-  } catch (e: any) {
-    phased.spinner.fail('Reword failed: ' + (e?.message || e));
+    const raw = await phased.step(
+      'Calling model',
+      () => provider.chat(messages, { maxTokens: config.maxTokens }),
+      { trace: true, failedAs: 'Reword' },
+    );
+    refined = await phased.step('Parsing response', async () => extractJSON(raw), {
+      failedAs: 'Reword',
+    });
+  } catch (e) {
+    if (isInterrupted(e)) throw e;
     return;
   } finally {
     await provider.close();
   }
-  phased.stop();
 
   if (!refined || !refined.commits.length) {
-    console.log('No refined commit produced.');
+    if (isRailOpen()) await closeRail('stopped', 'No refined commit produced.');
+    else console.log('No refined commit produced.');
     return;
   }
   const candidate = refined.commits[0];
@@ -139,21 +139,25 @@ export async function runReword(config: AppConfig, hash: string): Promise<number
     ));
   if (!ok) {
     borderLine();
-    abortMessage();
+    await abortMessage();
     return;
   }
 
   const full = candidate.body ? `${candidate.title}\n\n${candidate.body}` : candidate.title;
 
   if (isHead) {
-    const amended = await amendCommit(full);
+    const amended = await railStep('Amending', () => amendCommit(full), {
+      trace: false,
+      terminal: true,
+      failure: 'Interrupted while amending. git log says whether it went through.',
+    });
     if (!amended.ok) {
       borderLine();
-      commitFailed(amended.failure);
+      await commitFailed(amended.failure);
       return amended.failure.exitCode;
     }
     borderLine();
-    finalSuccess({ count: 1, startedAt });
+    await finalSuccess({ count: 1, startedAt });
     return;
   }
 
@@ -163,7 +167,7 @@ export async function runReword(config: AppConfig, hash: string): Promise<number
     borderLine('Selected commit is not an ancestor of HEAD.');
     borderLine('Cannot safely rewrite automatically.');
     borderLine();
-    abortMessage();
+    await abortMessage('stopped');
     return;
   }
 
@@ -190,7 +194,7 @@ export async function runReword(config: AppConfig, hash: string): Promise<number
     borderLine(candidate.title);
     if (candidate.body) candidate.body.split('\n').forEach((l) => borderLine(l || undefined));
     borderLine();
-    abortMessage();
+    await abortMessage('stopped');
     return;
   }
 
@@ -206,7 +210,21 @@ export async function runReword(config: AppConfig, hash: string): Promise<number
     // Rebase descendants onto newHash (range: resolvedHash..branchTip)
     const currentBranch = (await git.revparse(['--abbrev-ref', 'HEAD'])).trim();
     const rebaseTarget = currentBranch === 'HEAD' ? 'HEAD' : currentBranch;
-    await git.raw(['rebase', '--onto', newHash, resolvedHash, rebaseTarget]);
+    // Handed back rather than thrown: what to do about it belongs on the rail, still open.
+    const rebaseError = await railStep(
+      'Rewriting history',
+      () =>
+        git.raw(['rebase', '--onto', newHash, resolvedHash, rebaseTarget]).then(
+          () => undefined,
+          (e: unknown) => e,
+        ),
+      {
+        trace: false,
+        terminal: true,
+        failure: 'Interrupted while rewriting history. git status says where it stands.',
+      },
+    );
+    if (rebaseError) throw rebaseError;
 
     // If git left us detached (observed in some versions), reattach to branch
     const afterBranch = (await git.revparse(['--abbrev-ref', 'HEAD'])).trim();
@@ -222,12 +240,13 @@ export async function runReword(config: AppConfig, hash: string): Promise<number
     borderLine(`Rewrote ${resolvedHash.slice(0, 7)} → ${newHash.slice(0, 7)}`);
     renderCommitBlock({ title: candidate.title, body: candidate.body, hideMessageLabel: true });
     borderLine();
-    finalSuccess({ count: 1, startedAt });
+    await finalSuccess({ count: 1, startedAt });
   } catch (e: any) {
+    if (isInterrupted(e)) throw e;
     borderLine('Automatic rewrite failed: ' + (e?.message || e));
     borderLine('If a rebase is in progress, resolve conflicts then run: git rebase --continue');
     borderLine('Or abort with: git rebase --abort');
     borderLine();
-    abortMessage();
+    await abortMessage('stopped');
   }
 }

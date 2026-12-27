@@ -8,7 +8,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { select } from '@inquirer/prompts';
 import { resolveQuiet } from './workflow/quiet.js';
-import { runFailed, splitRefused } from './workflow/ui.js';
+import { cancellable, runFailed, splitRefused } from './workflow/ui.js';
 import type { AppConfig } from './config.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -199,13 +199,15 @@ class RefineCommand extends Command {
     if (this.style) config.style = this.style as any;
     if (this.model) config.model = this.model;
     if (this.yes) config.yes = this.yes;
-    await runRefine(config, {
-      shorter: this.shorter,
-      longer: this.longer,
-      scope: this.scope,
+    return cancellable(() =>
+      runRefine(config, {
+        shorter: this.shorter,
+        longer: this.longer,
+        scope: this.scope,
 
-      index: this.index ? parseInt(this.index, 10) : undefined,
-    });
+        index: this.index ? parseInt(this.index, 10) : undefined,
+      }),
+    );
   }
 }
 
@@ -436,7 +438,7 @@ class RewordCommand extends Command {
         return;
       }
     }
-    return runReword(config, target!);
+    return cancellable(() => runReword(config, target!));
   }
 }
 

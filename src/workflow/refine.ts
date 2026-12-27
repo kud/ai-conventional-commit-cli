@@ -1,5 +1,4 @@
 import chalk from 'chalk';
-import ora from 'ora';
 import type { AppConfig } from '../config.js';
 import { getCacheDir } from '../config.js';
 import { buildRefineMessages } from '../prompt.js';
@@ -12,6 +11,7 @@ import { prompt } from './util.js';
 import { confirmYes } from './confirm.js';
 import { getBranchTicketPrefix } from '../git.js';
 import { splitTicketPrefix } from '../guardrails.js';
+import { closeRail, flushRail, isRailOpen } from './rail.js';
 
 interface StoredSession {
   plan: CommitPlan;
@@ -36,11 +36,11 @@ function saveSession(session: StoredSession) {
 }
 
 import {
-  printHeader,
+  startOutput,
   borderLine,
   sectionTitle,
   abortMessage,
-  createPhasedSpinner,
+  createSteps,
   renderCommitBlock,
   finalSuccess,
 } from './ui.js';
@@ -59,10 +59,7 @@ export async function runRefine(config: AppConfig, options: any) {
     return;
   }
 
-  if (process.stdout.isTTY) {
-    printHeader(config.model);
-    borderLine();
-  }
+  startOutput(config.model, ['Calling model']);
 
   sectionTitle('Original');
   const original = plan.commits[index];
@@ -82,24 +79,28 @@ export async function runRefine(config: AppConfig, options: any) {
   if (options.scope) instructions.push(`Add or adjust scope to: ${options.scope}`);
 
   if (!instructions.length) {
+    flushRail();
     const add = await prompt('No refinement flags given. Enter custom instruction: ');
     if (add.trim()) instructions.push(add.trim());
     else {
-      console.log('Nothing to refine.');
+      if (isRailOpen()) await closeRail('skipped', 'Nothing to refine.');
+      else console.log('Nothing to refine.');
       return;
     }
   }
 
-  const phased = createPhasedSpinner(ora);
-  const runStep = <T>(label: string, fn: () => Promise<T>) => phased.step(label, fn);
+  const phased = createSteps();
+  const runStep = phased.step;
 
   const provider = createProvider(config.model);
   try {
     const messages = await runStep('Building prompt', async () =>
       buildRefineMessages({ originalPlan: plan, index, instructions, config }),
     );
-    const raw = await runStep('Calling model', async () =>
-      provider.chat(messages, { maxTokens: config.maxTokens }),
+    const raw = await runStep(
+      'Calling model',
+      async () => provider.chat(messages, { maxTokens: config.maxTokens }),
+      { trace: true },
     );
     const refinedPlan: CommitPlan = await runStep('Parsing response', async () => extractJSON(raw));
 
@@ -120,8 +121,6 @@ export async function runRefine(config: AppConfig, options: any) {
       }
     }
 
-    phased.phase('Suggested commit');
-    phased.stop();
     sectionTitle('Suggested commit');
 
     renderCommitBlock({
@@ -135,14 +134,14 @@ export async function runRefine(config: AppConfig, options: any) {
 
     if (!ok) {
       borderLine();
-      abortMessage();
+      await abortMessage();
       return;
     }
 
     session.plan.commits[index] = refinedPlan.commits[0];
     saveSession(session);
     borderLine();
-    finalSuccess({ count: 1, startedAt });
+    await finalSuccess({ count: 1, startedAt });
   } finally {
     await provider.close();
   }
